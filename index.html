@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7f6">
+    <meta name="description" content="A private, simple dashboard for tracking your net worth.">
+    <title>OurNetWorth — Your financial picture, clearly.</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main class="auth-gate" id="auth-gate">
+      <section class="auth-card" aria-labelledby="auth-title">
+        <a class="brand auth-brand" href="#" aria-label="OurNetWorth home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none"><path d="M5 23.5 12.2 16l5.2 4.7L27 9" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.8 9H27v6.2" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="brand-name">our<span>networth</span></span>
+        </a>
+        <span class="auth-shield" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.3c0 4.2-2.8 7.5-7 9.2-4.2-1.7-7-5-7-9.2V6l7-2.5Z"/><path d="m9 12 2 2 4-4"/></svg>
+        </span>
+        <div class="auth-heading">
+          <span class="dialog-eyebrow">YOUR PRIVATE FAMILY SPACE</span>
+          <h1 id="auth-title">Welcome back</h1>
+          <p id="auth-description">Sign in to securely view and update your shared portfolio.</p>
+        </div>
+        <p class="auth-message" id="auth-message" role="status" aria-live="polite" hidden></p>
+        <form class="auth-form" id="auth-form">
+          <label class="field">Email address<input id="auth-email" name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+          <label class="field">Password<input id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="8" placeholder="At least 8 characters"></label>
+          <button class="button button-primary auth-submit" id="auth-submit" type="submit">Sign in</button>
+        </form>
+        <div class="auth-links" id="auth-links">
+          <button class="auth-link" id="forgot-password" type="button">Forgot password?</button>
+          <span aria-hidden="true">·</span>
+          <button class="auth-link" id="auth-mode-toggle" type="button">Create an account</button>
+        </div>
+        <section class="auth-pending" id="auth-pending" hidden>
+          <strong id="pending-title">This account is not part of the household yet.</strong>
+          <p id="pending-description">Ask the household owner to add this email in Supabase. No portfolio data is available until access is granted.</p>
+          <button class="button button-secondary" id="pending-sign-out" type="button">Sign out</button>
+        </section>
+        <form class="auth-form password-reset-form" id="password-reset-form" hidden>
+          <label class="field">New password<input id="new-password" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters"></label>
+          <label class="field">Confirm new password<input id="confirm-password" type="password" autocomplete="new-password" required minlength="8" placeholder="Enter it again"></label>
+          <button class="button button-primary auth-submit" type="submit">Update password</button>
+        </form>
+        <section class="auth-setup" id="auth-setup" hidden>
+          <strong>Connect your private database</strong>
+          <p>Configure this app with your Supabase project URL and public anon key. Then run the included database setup SQL.</p>
+          <p class="auth-setup-note">The public anon key is designed for browser use. Never put a service-role key or database password in this app.</p>
+        </section>
+        <div class="auth-privacy"><span class="status-dot"></span> Only household members can access portfolio data.</div>
+      </section>
+    </main>
+    <div class="app-shell" id="app-shell" hidden>
+      <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="#" aria-label="OurNetWorth home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none"><path d="M5 23.5 12.2 16l5.2 4.7L27 9" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.8 9H27v6.2" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="brand-name">our<span>networth</span></span>
+        </a>
+
+        <p class="nav-label">WORKSPACE</p>
+        <nav class="navigation">
+          <button class="nav-item active" data-view="all" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="4" rx="1.5"/><rect x="13.5" y="10.5" width="7" height="10" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
+            <span>Overview</span>
+          </button>
+          <button class="nav-item" data-view="assets" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M6.5 16V9.5m5 6.5v-12m5 12v-8m5 8v-4"/></svg>
+            <span>My assets</span>
+            <span class="nav-count" id="asset-count">7</span>
+          </button>
+          <button class="nav-item" data-view="liabilities" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h16m-14-4h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z"/><path d="M15.5 13.5h.01"/></svg>
+            <span>Liabilities</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-bottom">
+          <div class="privacy-card">
+            <span class="privacy-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.3c0 4.2-2.8 7.5-7 9.2-4.2-1.7-7-5-7-9.2V6l7-2.5Z"/><path d="m9 12 2 2 4-4"/></svg>
+            </span>
+            <strong>Your data stays yours</strong>
+            <span>Private household sync is on.</span>
+          </div>
+          <div class="profile">
+            <span class="avatar" aria-hidden="true">V</span>
+            <span class="profile-text"><strong>Your portfolio</strong><small>Personal space</small></span>
+            <button class="icon-button profile-menu" id="privacy-info" type="button" aria-label="Privacy information" title="Privacy information">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div class="breadcrumb"><span>Personal finance</span><span class="breadcrumb-divider">/</span><strong id="page-crumb">Overview</strong></div>
+          <div class="topbar-actions">
+            <span class="updated-label"><span class="status-dot"></span> All changes saved</span>
+            <button class="icon-button export-button" id="export-button" type="button" aria-label="Export portfolio as CSV" title="Export as CSV">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11m0 0 4-4m-4 4-4-4M5 16.5v3h14v-3"/></svg>
+            </button>
+            <button class="button button-secondary import-button" id="import-button" type="button">Import CSV</button>
+            <input id="import-file" type="file" accept=".csv,text/csv" hidden>
+            <button class="button button-secondary signout-button" id="sign-out-button" type="button" aria-label="Sign out">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h5m5-4 4-3-4-3m4 3H9"/></svg><span>Sign out</span>
+            </button>
+            <button class="button button-primary top-add" id="add-asset-top" type="button"><span aria-hidden="true">+</span> Add entry</button>
+          </div>
+        </header>
+
+        <div class="page-content">
+          <div class="welcome-row">
+            <div>
+              <div class="eyebrow"><span class="eyebrow-line"></span> <span id="date-label"></span></div>
+              <h1 id="page-title">Your money, <span>in perspective.</span></h1>
+              <p class="page-subtitle">A clearer view of everything you own and owe.</p>
+            </div>
+            <span class="sample-badge household-badge"><span aria-hidden="true">●</span> Private household</span>
+          </div>
+
+          <section class="summary-grid" aria-label="Net worth summary">
+            <article class="net-worth-card">
+              <div class="net-worth-card-top">
+                <span class="card-eyebrow">YOUR TOTAL NET WORTH</span>
+                <button class="balance-toggle" id="balance-toggle" type="button" aria-label="Hide balances" title="Hide balances">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.8 12s3.2-6 9.2-6 9.2 6 9.2 6-3.2 6-9.2 6-9.2-6-9.2-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+                </button>
+              </div>
+              <div class="net-worth-value money" data-value="netWorth">₹84,62,450</div>
+              <div class="net-worth-foot">
+                <span class="value-caption">Assets minus liabilities</span>
+                <span class="net-worth-pill"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg> Your financial snapshot</span>
+              </div>
+              <svg class="net-worth-decoration" viewBox="0 0 190 120" fill="none" aria-hidden="true">
+                <path d="M1 103c25-20 33-5 51-19S80 52 96 62c18 11 22 17 38-3s30-12 55-46" stroke="white" stroke-opacity=".13" stroke-width="2"/>
+                <path d="M1 116c25-20 33-5 51-19S80 65 96 75c18 11 22 17 38-3s30-12 55-46" stroke="white" stroke-opacity=".08" stroke-width="2"/>
+                <circle cx="189" cy="13" r="4" fill="white" fill-opacity=".72"/>
+              </svg>
+            </article>
+            <article class="summary-card assets-summary">
+              <div class="summary-card-heading"><span class="summary-icon asset-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M6.5 16V9.5m5 6.5v-12m5 12v-8m5 8v-4"/></svg></span><span>Total assets</span></div>
+              <div class="summary-value money" data-value="assets">₹1,05,22,450</div>
+              <div class="summary-foot"><span class="summary-dot green"></span><span id="asset-summary-count">Across 7 categories</span></div>
+            </article>
+            <article class="summary-card liabilities-summary">
+              <div class="summary-card-heading"><span class="summary-icon liability-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h16m-14-4h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z"/><path d="M15.5 13.5h.01"/></svg></span><span>Total liabilities</span></div>
+              <div class="summary-value money" data-value="liabilities">₹20,60,000</div>
+              <div class="summary-foot"><span class="summary-dot amber"></span><span id="liability-summary-count">Across 2 entries</span></div>
+            </article>
+          </section>
+
+          <section class="insight-grid">
+            <article class="panel allocation-panel">
+              <div class="panel-header">
+                <div><h2>Where your money is</h2><p>A breakdown of your assets</p></div>
+                <button class="text-button" id="view-assets-button" type="button">View all <span aria-hidden="true">→</span></button>
+              </div>
+              <div class="allocation-content">
+                <div class="donut-wrap">
+                  <div class="donut-chart" id="donut-chart" role="img" aria-label="Asset allocation chart">
+                    <div class="donut-center"><span>Total assets</span><strong class="money" data-value="assets">₹1,05,22,450</strong></div>
+                  </div>
+                </div>
+                <div class="legend-list" id="allocation-legend"></div>
+              </div>
+            </article>
+
+            <article class="panel quick-add-panel">
+              <div class="quick-add-copy">
+                <span class="quick-add-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></svg>
+                </span>
+                <div><h2>Keep it up to date</h2><p>Add an asset or liability to see your full financial picture.</p></div>
+              </div>
+              <button class="button button-secondary" id="quick-add-button" type="button"><span aria-hidden="true">+</span> Add an entry</button>
+              <div class="quick-add-footer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19 6v5.3c0 4.2-2.8 7.5-7 9.2-4.2-1.7-7-5-7-9.2V6l7-2.5Z"/><path d="m9 12 2 2 4-4"/></svg> Encrypted in transit; access is limited to your household.</div>
+            </article>
+          </section>
+
+          <section class="panel holdings-panel" id="holdings-section">
+            <div class="holdings-header">
+              <div><h2 id="holdings-title">Your portfolio</h2><p id="holdings-description">Everything you own and owe, all in one place.</p></div>
+              <div class="holdings-actions">
+                <label class="search-box">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg>
+                  <input id="search-input" type="search" placeholder="Search entries" aria-label="Search entries">
+                </label>
+                <button class="button button-secondary holdings-add" id="holdings-add-button" type="button"><span aria-hidden="true">+</span> Add entry</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th scope="col">NAME</th><th scope="col">CATEGORY</th><th scope="col">TYPE</th><th scope="col">LAST UPDATED</th><th scope="col" class="amount-heading">CURRENT VALUE</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                <tbody id="holdings-body"></tbody>
+              </table>
+              <div class="empty-state" id="empty-state" hidden>
+                <span class="empty-icon" aria-hidden="true">⌕</span>
+                <strong>No entries found</strong>
+                <p>Try a different search, or add your first entry.</p>
+                <button class="button button-secondary" id="empty-add-button" type="button">Add an entry</button>
+              </div>
+            </div>
+            <div class="table-footer"><span id="table-count">9 entries</span><span>Values are entered and updated by you.</span></div>
+          </section>
+          <footer class="page-footer"><span>OurNetWorth <span aria-hidden="true">·</span> Your personal finance, in one place.</span><span>For personal tracking only, not financial advice.</span></footer>
+        </div>
+      </main>
+    </div>
+
+    <dialog class="entry-dialog" id="entry-dialog" aria-labelledby="dialog-title">
+      <form id="entry-form">
+        <div class="dialog-header">
+          <div><span class="dialog-eyebrow">PORTFOLIO ENTRY</span><h2 id="dialog-title">Add an entry</h2></div>
+          <button class="icon-button close-dialog" type="button" id="close-dialog" aria-label="Close dialog">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <div class="form-grid">
+          <label class="field full-field">Entry name<input name="name" required maxlength="60" placeholder="e.g. HDFC Bank savings"></label>
+          <label class="field">Entry type<select name="type" id="entry-type"><option value="asset">Asset</option><option value="liability">Liability</option></select></label>
+          <label class="field">Category<select name="category" id="entry-category" required></select></label>
+          <label class="field full-field">Current value <span class="field-hint">(INR)</span><div class="currency-input"><span>₹</span><input name="value" type="number" required min="0.01" step="0.01" inputmode="decimal" placeholder="0.00"></div></label>
+          <p class="form-note full-field" id="form-note">For insurance, enter the current surrender value—not the sum assured.</p>
+        </div>
+        <div class="dialog-actions">
+          <button class="button button-secondary" type="button" id="cancel-dialog">Cancel</button>
+          <button class="button button-primary" type="submit" id="save-entry-button">Save entry</button>
+        </div>
+      </form>
+    </dialog>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -215,6 +215,7 @@ tr:hover .row-action, .row-action:focus-visible { opacity: 1; }
 .row-action:hover { color: #36795b; background: #eff6f1; }
 .row-action.delete:hover { color: #bd5d54; background: #fbefed; }
 .row-action svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.readonly-label { color: #8b9690; font-size: 8px; }
 .table-footer { display: flex; justify-content: space-between; padding: 11px 0 12px; color: #939d97; border-top: 1px solid #edf0ee; font-size: 8px; }
 .empty-state { display: grid; justify-items: center; padding: 28px 10px; text-align: center; }
 .empty-icon { display: grid; width: 34px; height: 34px; place-items: center; margin-bottom: 8px; color: #718078; background: #f1f5f2; border-radius: 50%; font-size: 23px; }
@@ -253,6 +254,8 @@ tr:hover .row-action, .row-action:focus-visible { opacity: 1; }
 .auth-privacy .status-dot { flex: 0 0 6px; }
 .signout-button { height: 30px; padding: 0 9px; font-size: 9px; }
 .signout-button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.broker-button { height: 30px; color: #387c5e; font-size: 9px; }
+.broker-button[hidden] { display: none; }
 .household-badge { color: #47815e; background: #edf6ef; border-color: #dfede2; }
 .household-badge span { color: #52966b; font-size: 8px; }
 .nav-count:empty { display: none; }
@@ -363,6 +366,7 @@ tr:hover .row-action, .row-action:focus-visible { opacity: 1; }
   .holdings-header { align-items: flex-start; flex-direction: column; gap: 12px; }
   .holdings-actions { width: 100%; }
   .search-box { flex: 1; }
+  .broker-button { padding: 0 8px; }
   .table-wrap { margin-right: -11px; margin-left: -11px; }
   table { min-width: 620px; }
   th:first-child, td:first-child { padding-left: 11px; }

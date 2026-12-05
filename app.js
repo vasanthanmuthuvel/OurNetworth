@@ -1,4 +1,4 @@
-const ENTRY_COLUMNS = "id, name, category, entry_type, value, updated_at";
+const ENTRY_COLUMNS = "id, name, category, entry_type, value, updated_at, source_kind, source_owner_id";
 const REFRESH_INTERVAL_MS = 30_000;
 
 const categoryConfig = {
@@ -77,6 +77,8 @@ function entryFromRow(row) {
     type: row.entry_type,
     value: Number(row.value),
     updated: row.updated_at ? dateFormatter.format(new Date(row.updated_at)) : "Not updated",
+    sourceKind: row.source_kind || "manual",
+    sourceOwnerId: row.source_owner_id,
   };
 }
 
@@ -210,16 +212,19 @@ function renderTable() {
     const category = categoryConfig[entry.category] || categoryConfig.Other;
     const categoryIndex = Object.keys(categoryConfig).indexOf(entry.category);
     const iconClass = `color-${Math.max(0, categoryIndex) % 7}`;
+    const rowActions = entry.sourceKind === "zerodha"
+      ? '<span class="readonly-label" title="Imported from Zerodha; refresh it from the broker">Read-only</span>'
+      : `<span class="row-actions">
+        <button class="row-action" type="button" data-edit="${escapeHtml(entry.id)}" aria-label="Edit ${escapeHtml(entry.name)}" title="Edit entry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.5-.9L19 8.6a2.1 2.1 0 0 0-3-3L5.5 16.1 4 20Z"/></svg></button>
+        <button class="row-action delete" type="button" data-delete="${escapeHtml(entry.id)}" aria-label="Delete ${escapeHtml(entry.name)}" title="Delete entry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15m-13.5 0 .8 13h10.4L18 7M9 7V4h6v3m-5 4v5m4-5v5"/></svg></button>
+      </span>`;
     return `<tr>
       <td><span class="holding-name"><span class="holding-icon ${iconClass}" aria-hidden="true">${escapeHtml(category.icon)}</span>${escapeHtml(entry.name)}</span></td>
       <td class="category-cell">${escapeHtml(entry.category)}</td>
       <td><span class="type-badge ${entry.type}">${entry.type === "asset" ? "Asset" : "Liability"}</span></td>
       <td class="updated-cell">${escapeHtml(entry.updated || "Not updated")}</td>
       <td class="amount-cell ${entry.type === "liability" ? "liability-amount" : ""}">${hiddenBalances ? "••••••••" : formatMoney(entry.value)}</td>
-      <td><span class="row-actions">
-        <button class="row-action" type="button" data-edit="${escapeHtml(entry.id)}" aria-label="Edit ${escapeHtml(entry.name)}" title="Edit entry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.5-.9L19 8.6a2.1 2.1 0 0 0-3-3L5.5 16.1 4 20Z"/></svg></button>
-        <button class="row-action delete" type="button" data-delete="${escapeHtml(entry.id)}" aria-label="Delete ${escapeHtml(entry.name)}" title="Delete entry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15m-13.5 0 .8 13h10.4L18 7M9 7V4h6v3m-5 4v5m4-5v5"/></svg></button>
-      </span></td>
+      <td>${rowActions}</td>
     </tr>`;
   }).join("");
 
@@ -370,12 +375,72 @@ async function handleSession(session) {
     showPendingMessage("Could not load your portfolio.", "Check your connection and try signing in again.");
     return;
   }
+  await updateKiteConnectionStatus();
   elements.authGate.hidden = true;
   elements.app.hidden = false;
   window.clearInterval(refreshTimer);
   refreshTimer = window.setInterval(() => {
     if (document.visibilityState === "visible") loadEntriesFromCloud();
   }, REFRESH_INTERVAL_MS);
+  handleKiteCallbackResult();
+}
+
+function handleKiteCallbackResult() {
+  const url = new URL(window.location.href);
+  const result = url.searchParams.get("kite");
+  if (!result) return;
+  url.searchParams.delete("kite");
+  window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+  if (result === "connected") {
+    showToast("Zerodha account connected. Click Sync stocks to import holdings.");
+    updateKiteConnectionStatus();
+  } else {
+    showToast("Zerodha connection did not complete. Try connecting again.");
+  }
+}
+
+async function updateKiteConnectionStatus() {
+  if (!supabaseClient || !currentUser || !householdId) return;
+  const { data, error } = await supabaseClient.functions.invoke("kite-status", { body: {} });
+  if (error) {
+    console.warn("Could not check Zerodha connection status.", error);
+    return;
+  }
+  document.querySelector("#kite-connect-button").hidden = data?.connected === true;
+  document.querySelector("#kite-sync-button").hidden = data?.connected !== true;
+}
+
+async function connectZerodha() {
+  const button = document.querySelector("#kite-connect-button");
+  button.disabled = true;
+  const { data, error } = await supabaseClient.functions.invoke("kite-auth-start", { body: {} });
+  button.disabled = false;
+  if (error || !data?.loginUrl) {
+    console.error("Could not start Zerodha sign-in.", error || data);
+    showToast(data?.error || "Could not start Zerodha sign-in. Check the Edge Function setup.");
+    return;
+  }
+  window.location.assign(data.loginUrl);
+}
+
+async function syncZerodha() {
+  const button = document.querySelector("#kite-sync-button");
+  button.disabled = true;
+  button.textContent = "Syncing…";
+  const { data, error } = await supabaseClient.functions.invoke("kite-sync", { body: {} });
+  button.disabled = false;
+  button.textContent = "Sync stocks";
+  if (error || data?.error) {
+    console.error("Could not sync Zerodha holdings.", error || data);
+    if (data?.code === "KITE_NOT_CONNECTED" || data?.code === "KITE_REAUTH_REQUIRED") {
+      document.querySelector("#kite-connect-button").hidden = false;
+      document.querySelector("#kite-sync-button").hidden = true;
+    }
+    showToast(data?.error || "Could not sync Zerodha holdings. Check the Edge Function setup.");
+    return;
+  }
+  await loadEntriesFromCloud();
+  showToast(`${data.synced} Zerodha ${data.synced === 1 ? "holding" : "holdings"} synced at last traded prices.`);
 }
 
 async function initialize() {
@@ -573,6 +638,8 @@ document.querySelectorAll(".nav-item").forEach((button) => {
 document.querySelector("#view-assets-button").addEventListener("click", () => {
   document.querySelector('.nav-item[data-view="assets"]').click();
 });
+document.querySelector("#kite-connect-button").addEventListener("click", connectZerodha);
+document.querySelector("#kite-sync-button").addEventListener("click", syncZerodha);
 document.querySelector("#close-dialog").addEventListener("click", () => elements.dialog.close());
 document.querySelector("#cancel-dialog").addEventListener("click", () => elements.dialog.close());
 elements.type.addEventListener("change", () => updateCategoryOptions());
@@ -629,12 +696,15 @@ document.querySelector("#balance-toggle").addEventListener("click", (event) => {
 });
 
 document.querySelector("#privacy-info").addEventListener("click", () => {
-  showToast("Only accounts in your Supabase household can read or change these entries.");
+  showToast("Only accounts in your Supabase household can access these entries. Zerodha tokens stay server-side.");
 });
 
 document.querySelector("#export-button").addEventListener("click", () => {
-  const rows = [["Name", "Type", "Category", "Current value (INR)", "Last updated"]];
-  entries.forEach((entry) => rows.push([entry.name, entry.type, entry.category, String(entry.value), entry.updated || ""]));
+  const rows = [["Name", "Type", "Category", "Current value (INR)", "Last updated", "Source"]];
+  entries.forEach((entry) => rows.push([
+    entry.name, entry.type, entry.category, String(entry.value), entry.updated || "",
+    entry.sourceKind === "zerodha" ? "Zerodha" : "Manual",
+  ]));
   const csv = rows.map((row) => row.map((field) => `"${String(field).replaceAll('"', '""')}"`).join(",")).join("\r\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");

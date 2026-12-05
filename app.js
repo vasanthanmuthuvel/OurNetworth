@@ -1,5 +1,6 @@
-const ENTRY_COLUMNS = "id, name, category, entry_type, value, updated_at, source_kind, source_owner_id";
+const ENTRY_COLUMNS = "id, name, holder, category, entry_type, value, quantity_grams, gold_purity_karat, updated_at, source_kind, source_owner_id";
 const REFRESH_INTERVAL_MS = 30_000;
+const GOLD_PRICE_URL = "https://www.goodreturns.in/gold-rates/chennai.html";
 
 const categoryConfig = {
   "Mutual Funds": { kind: "asset", color: "#4b9a71", icon: "M" },
@@ -7,6 +8,7 @@ const categoryConfig = {
   "Fixed Deposits": { kind: "asset", color: "#ddac64", icon: "F" },
   Insurance: { kind: "asset", color: "#a28bc5", icon: "I" },
   "Real Estate": { kind: "asset", color: "#4daea3", icon: "R" },
+  NPS: { kind: "asset", color: "#7189b8", icon: "N" },
   Gold: { kind: "asset", color: "#d17d69", icon: "G" },
   Cash: { kind: "asset", color: "#b8c5bd", icon: "₹" },
   Loans: { kind: "liability", color: "#d69b5a", icon: "L" },
@@ -23,7 +25,12 @@ const dateFormatter = new Intl.DateTimeFormat("en-GB", {
   month: "short",
   year: "numeric",
 });
-
+const textCollator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+const goldCurrencyFormatter = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  maximumFractionDigits: 2,
+});
 const elements = {
   app: document.querySelector("#app-shell"),
   authGate: document.querySelector("#auth-gate"),
@@ -48,14 +55,36 @@ const elements = {
   formNote: document.querySelector("#form-note"),
   toast: document.querySelector("#toast"),
   search: document.querySelector("#search-input"),
+  categoryFilter: document.querySelector("#category-filter"),
+  goldWeightField: document.querySelector("#gold-weight-field"),
+  goldWeight: document.querySelector("#gold-weight"),
+  goldPurityField: document.querySelector("#gold-purity-field"),
+  goldPurity: document.querySelector("#gold-purity"),
+  goldRatePanel: document.querySelector("#gold-rate-panel"),
+  goldRateStatus: document.querySelector("#gold-rate-status"),
+  goldRateRefresh: document.querySelector("#gold-rate-refresh"),
+  value: document.querySelector("#entry-value"),
+  saveEntryButton: document.querySelector("#save-entry-button"),
+  mutualFundBulkActions: document.querySelector("#mutual-fund-bulk-actions"),
+  mutualFundSelectionCount: document.querySelector("#mutual-fund-selection-count"),
+  selectVisibleMutualFunds: document.querySelector("#select-visible-mutual-funds"),
+  clearMutualFundSelection: document.querySelector("#clear-mutual-fund-selection"),
+  deleteSelectedMutualFunds: document.querySelector("#delete-selected-mutual-funds"),
 };
 
+const selectedMutualFundIds = new Set();
 let supabaseClient = null;
 let entries = [];
 let currentUser = null;
 let householdId = null;
 let activeView = "all";
+let sortColumn = "value";
+let sortDirection = "desc";
 let hiddenBalances = false;
+let mutualFundDeleteInProgress = false;
+let goldRatesByPurity = null;
+let goldQuoteUpdatedLabel = "";
+let goldRateRequestId = 0;
 let editingId = null;
 let authMode = "signin";
 let toastTimer;
@@ -69,14 +98,24 @@ function formatMoney(value) {
   return formatter.format(value);
 }
 
+function getDefaultHolder() {
+  const metadata = currentUser?.user_metadata || {};
+  const name = metadata.full_name || metadata.name;
+  return String(name || currentUser?.email || "").trim().slice(0, 80) || "Unassigned";
+}
+
 function entryFromRow(row) {
   return {
     id: row.id,
     name: row.name,
+    holder: row.holder || "Unassigned",
     category: row.category,
     type: row.entry_type,
     value: Number(row.value),
+    quantityGrams: row.quantity_grams == null ? null : Number(row.quantity_grams),
+    goldPurityKarat: row.gold_purity_karat == null ? null : Number(row.gold_purity_karat),
     updated: row.updated_at ? dateFormatter.format(new Date(row.updated_at)) : "Not updated",
+    updatedTimestamp: row.updated_at ? new Date(row.updated_at).getTime() : 0,
     sourceKind: row.source_kind || "manual",
     sourceOwnerId: row.source_owner_id,
   };
@@ -197,29 +236,102 @@ function renderAllocation(totalAssets) {
 
 function getVisibleEntries() {
   const query = elements.search.value.trim().toLocaleLowerCase();
+  const selectedCategory = elements.categoryFilter.value;
   return entries.filter((entry) => {
     const matchesType = activeView === "all" ||
       (activeView === "assets" && entry.type === "asset") ||
       (activeView === "liabilities" && entry.type === "liability");
-    const matchesSearch = !query || `${entry.name} ${entry.category} ${entry.type}`.toLocaleLowerCase().includes(query);
-    return matchesType && matchesSearch;
+    const matchesSearch = !query || `${entry.name} ${entry.holder} ${entry.category} ${entry.type}`.toLocaleLowerCase().includes(query);
+    const matchesCategory = !selectedCategory || entry.category === selectedCategory;
+    return matchesType && matchesSearch && matchesCategory;
+  });
+}
+
+function updateCategoryFilterOptions() {
+  const selectedCategory = elements.categoryFilter.value;
+  const categories = [...new Set(entries
+    .filter((entry) => activeView === "all" ||
+      (activeView === "assets" && entry.type === "asset") ||
+      (activeView === "liabilities" && entry.type === "liability"))
+    .map((entry) => entry.category))]
+    .sort(textCollator.compare);
+  elements.categoryFilter.innerHTML = '<option value="">All categories</option>' +
+    categories.map((category) => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join("");
+  elements.categoryFilter.value = categories.includes(selectedCategory) ? selectedCategory : "";
+}
+
+function compareEntries(left, right) {
+  let comparison;
+  if (sortColumn === "value") {
+    comparison = left.value - right.value;
+  } else if (sortColumn === "updated") {
+    const leftTime = Number.isFinite(left.updatedTimestamp) ? left.updatedTimestamp : 0;
+    const rightTime = Number.isFinite(right.updatedTimestamp) ? right.updatedTimestamp : 0;
+    comparison = leftTime - rightTime;
+  } else {
+    comparison = textCollator.compare(left[sortColumn] || "", right[sortColumn] || "");
+  }
+  if (comparison === 0) return textCollator.compare(left.name, right.name);
+  return comparison * (sortDirection === "asc" ? 1 : -1);
+}
+
+function updateMutualFundBulkActions(visibleEntries) {
+  const visibleMutualFunds = visibleEntries.filter((entry) =>
+    entry.category === "Mutual Funds" && entry.sourceKind !== "zerodha");
+  const visibleIds = new Set(visibleMutualFunds.map((entry) => entry.id));
+  for (const id of selectedMutualFundIds) {
+    if (!visibleIds.has(id)) selectedMutualFundIds.delete(id);
+  }
+
+  const selectedCount = selectedMutualFundIds.size;
+  elements.mutualFundBulkActions.hidden = visibleMutualFunds.length === 0;
+  elements.mutualFundSelectionCount.textContent =
+    `${selectedCount} mutual fund${selectedCount === 1 ? "" : "s"} selected`;
+  elements.selectVisibleMutualFunds.disabled =
+    visibleMutualFunds.length === 0 || mutualFundDeleteInProgress;
+  elements.clearMutualFundSelection.hidden = selectedCount === 0;
+  elements.clearMutualFundSelection.disabled = mutualFundDeleteInProgress;
+  elements.deleteSelectedMutualFunds.disabled =
+    selectedCount === 0 || mutualFundDeleteInProgress;
+  elements.deleteSelectedMutualFunds.textContent =
+    `Delete selected${selectedCount ? ` (${selectedCount})` : ""}`;
+  elements.body.querySelectorAll("input[data-select-mutual-fund]").forEach((checkbox) => {
+    checkbox.disabled = mutualFundDeleteInProgress;
   });
 }
 
 function renderTable() {
-  const visible = getVisibleEntries().sort((a, b) => b.value - a.value);
+  const visible = getVisibleEntries().sort(compareEntries);
+  updateMutualFundBulkActions(visible);
+  document.querySelectorAll("th[data-sort-column]").forEach((header) => {
+    const active = header.dataset.sortColumn === sortColumn;
+    header.setAttribute("aria-sort", active
+      ? sortDirection === "asc" ? "ascending" : "descending"
+      : "none");
+    header.querySelector(".sort-indicator").textContent = active
+      ? sortDirection === "asc" ? "↑" : "↓"
+      : "↕";
+  });
   elements.body.innerHTML = visible.map((entry) => {
     const category = categoryConfig[entry.category] || categoryConfig.Other;
     const categoryIndex = Object.keys(categoryConfig).indexOf(entry.category);
     const iconClass = `color-${Math.max(0, categoryIndex) % 7}`;
+    const goldDetail = entry.category === "Gold" && entry.quantityGrams != null && entry.goldPurityKarat != null
+      ? `<small class="holding-detail">${Number(entry.quantityGrams).toLocaleString("en-IN", { maximumFractionDigits: 3 })} g · ${entry.goldPurityKarat}K</small>`
+      : "";
+    const selectionControl = entry.category === "Mutual Funds" && entry.sourceKind !== "zerodha"
+      ? `<label class="mutual-fund-row-select"><input type="checkbox" data-select-mutual-fund="${escapeHtml(entry.id)}" aria-label="Select ${escapeHtml(entry.name)} for bulk deletion"${selectedMutualFundIds.has(entry.id) ? " checked" : ""}${mutualFundDeleteInProgress ? " disabled" : ""}></label>`
+      : "";
     const rowActions = entry.sourceKind === "zerodha"
       ? '<span class="readonly-label" title="Imported from Zerodha; refresh it from the broker">Read-only</span>'
       : `<span class="row-actions">
+        ${selectionControl}
         <button class="row-action" type="button" data-edit="${escapeHtml(entry.id)}" aria-label="Edit ${escapeHtml(entry.name)}" title="Edit entry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.5-.9L19 8.6a2.1 2.1 0 0 0-3-3L5.5 16.1 4 20Z"/></svg></button>
         <button class="row-action delete" type="button" data-delete="${escapeHtml(entry.id)}" aria-label="Delete ${escapeHtml(entry.name)}" title="Delete entry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15m-13.5 0 .8 13h10.4L18 7M9 7V4h6v3m-5 4v5m4-5v5"/></svg></button>
       </span>`;
     return `<tr>
-      <td><span class="holding-name"><span class="holding-icon ${iconClass}" aria-hidden="true">${escapeHtml(category.icon)}</span>${escapeHtml(entry.name)}</span></td>
+      <td><span class="holding-name"><span class="holding-icon ${iconClass}" aria-hidden="true">${escapeHtml(category.icon)}</span><span class="holding-name-content"><span>${escapeHtml(entry.name)}</span>${goldDetail}</span></span></td>
+      <td class="holder-cell">${escapeHtml(entry.holder)}</td>
       <td class="category-cell">${escapeHtml(entry.category)}</td>
       <td><span class="type-badge ${entry.type}">${entry.type === "asset" ? "Asset" : "Liability"}</span></td>
       <td class="updated-cell">${escapeHtml(entry.updated || "Not updated")}</td>
@@ -236,6 +348,7 @@ function renderTable() {
 
 function render() {
   updateSummary();
+  updateCategoryFilterOptions();
   renderTable();
 }
 
@@ -244,9 +357,115 @@ function updateCategoryOptions(selectedCategory = "") {
   const available = Object.entries(categoryConfig).filter(([, config]) => config.kind === type);
   elements.category.innerHTML = available.map(([category]) => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join("");
   if (available.some(([category]) => category === selectedCategory)) elements.category.value = selectedCategory;
-  elements.formNote.textContent = type === "asset"
-    ? "For insurance, enter the current surrender value—not the sum assured."
-    : "Enter the remaining amount you owe, not the original loan amount.";
+  updateFormNote();
+}
+
+function isGoldFormActive() {
+  return elements.type.value === "asset" && elements.category.value === "Gold";
+}
+
+function updateFormNote() {
+  elements.formNote.textContent = isGoldFormActive()
+    ? "Gold value uses Chennai's indicative rate for the selected purity; GST and making charges are excluded."
+    : elements.type.value === "asset"
+      ? "For insurance, enter the current surrender value—not the sum assured."
+      : "Enter the remaining amount you owe, not the original loan amount.";
+}
+
+function updateGoldValuation() {
+  if (!isGoldFormActive()) return;
+  const purityKarat = Number(elements.goldPurity.value);
+  const ratePerGram = goldRatesByPurity?.[purityKarat];
+  if (!Number.isFinite(ratePerGram) || ratePerGram <= 0) {
+    elements.value.value = "";
+    elements.saveEntryButton.disabled = true;
+    return;
+  }
+
+  const grams = Number(elements.goldWeight.value);
+  if (!Number.isFinite(grams) || grams <= 0 || ![18, 22, 24].includes(purityKarat)) {
+    elements.value.value = "";
+    elements.goldRateStatus.textContent =
+      `${purityKarat}K Chennai rate ${goldCurrencyFormatter.format(ratePerGram)}/g · ${goldQuoteUpdatedLabel} · GST/making charges excluded.`;
+    elements.saveEntryButton.disabled = true;
+    return;
+  }
+
+  const value = ratePerGram * grams;
+  if (!Number.isFinite(value) || value <= 0) {
+    elements.value.value = "";
+    elements.saveEntryButton.disabled = true;
+    return;
+  }
+  elements.value.value = value.toFixed(2);
+  elements.saveEntryButton.disabled = false;
+  elements.goldRateStatus.textContent =
+    `${purityKarat}K Chennai rate ${goldCurrencyFormatter.format(ratePerGram)}/g · ` +
+    `Total ${goldCurrencyFormatter.format(value)} · ${goldQuoteUpdatedLabel} · GST/making charges excluded.`;
+}
+
+async function fetchCurrentGoldRate() {
+  const requestId = ++goldRateRequestId;
+  goldRatesByPurity = null;
+  goldQuoteUpdatedLabel = "";
+  elements.goldRateRefresh.disabled = true;
+  elements.value.value = "";
+  elements.saveEntryButton.disabled = true;
+  elements.goldRateStatus.textContent = "Fetching today's Chennai gold rates…";
+
+  try {
+    const response = await fetch(GOLD_PRICE_URL, { headers: { Accept: "text/html" }, cache: "no-store" });
+    if (!response.ok) throw new Error(`Gold rate request returned HTTP ${response.status}.`);
+    const html = await response.text();
+    const quoteDocument = new DOMParser().parseFromString(html, "text/html");
+    if (!/chennai/i.test(quoteDocument.title)) {
+      throw new Error("Gold rate response was not for Chennai.");
+    }
+    const rates = Object.fromEntries([18, 22, 24].map((purity) => {
+      const rateText = quoteDocument.getElementById(`${purity}K-price`)?.textContent || "";
+      const rate = Number(rateText.replace(/[^\d.]/g, ""));
+      if (!Number.isFinite(rate) || rate <= 0) {
+        throw new Error(`Chennai ${purity}K gold rate was missing or invalid.`);
+      }
+      return [purity, rate];
+    }));
+    const dateMatch = quoteDocument.title.match(/Gold Price on\s+(.+?)\s+-\s+Goodreturns/i);
+    if (!dateMatch) throw new Error("Gold rate response did not include a rate date.");
+
+    if (requestId !== goldRateRequestId || !isGoldFormActive()) return;
+    goldRatesByPurity = rates;
+    goldQuoteUpdatedLabel = `Goodreturns · ${dateMatch[1]}`;
+    updateGoldValuation();
+  } catch (error) {
+    if (requestId !== goldRateRequestId) return;
+    console.error("Could not fetch the Chennai gold rate.", error);
+    elements.goldRateStatus.textContent = "Current gold rate unavailable. Refresh to try again.";
+    elements.value.value = "";
+    showToast("Could not fetch the current gold rate. Check your connection and try again.");
+  } finally {
+    if (requestId === goldRateRequestId) elements.goldRateRefresh.disabled = false;
+  }
+}
+
+function updateGoldFields(fetchRate = false) {
+  const active = isGoldFormActive();
+  elements.goldWeightField.hidden = !active;
+  elements.goldPurityField.hidden = !active;
+  elements.goldRatePanel.hidden = !active;
+  elements.goldWeight.required = active;
+  elements.goldPurity.required = active;
+  elements.value.readOnly = active;
+  if (!active) {
+    goldRateRequestId += 1;
+    goldRatesByPurity = null;
+    goldQuoteUpdatedLabel = "";
+    elements.goldRateRefresh.disabled = false;
+    elements.goldRateStatus.textContent = "";
+    elements.saveEntryButton.disabled = false;
+    return;
+  }
+  if (fetchRate) void fetchCurrentGoldRate();
+  else updateGoldValuation();
 }
 
 function openDialog(entry = null) {
@@ -254,10 +473,14 @@ function openDialog(entry = null) {
   elements.form.reset();
   elements.type.value = entry?.type || "asset";
   updateCategoryOptions(entry?.category || "");
+  elements.form.elements.holder.value = entry?.holder || getDefaultHolder();
   if (entry) {
     elements.form.elements.name.value = entry.name;
     elements.form.elements.value.value = entry.value;
+    elements.goldWeight.value = entry.quantityGrams ?? "";
+    elements.goldPurity.value = entry.goldPurityKarat ?? "22";
   }
+  updateGoldFields(true);
   document.querySelector("#dialog-title").textContent = entry ? "Edit entry" : "Add an entry";
   document.querySelector("#save-entry-button").textContent = entry ? "Save changes" : "Save entry";
   elements.dialog.showModal();
@@ -480,9 +703,12 @@ async function saveEntry(entry) {
   const payload = {
     household_id: householdId,
     name: entry.name,
+    holder: entry.holder,
     category: entry.category,
     entry_type: entry.type,
     value: entry.value,
+    quantity_grams: entry.quantityGrams,
+    gold_purity_karat: entry.goldPurityKarat,
   };
   const query = editingId
     ? supabaseClient.from("portfolio_entries").update(payload).eq("id", editingId).eq("household_id", householdId)
@@ -510,6 +736,42 @@ async function deleteEntry(id, name) {
   }
   const refreshed = await loadEntriesFromCloud();
   showToast(refreshed ? "Entry deleted." : "Entry deleted, but the latest portfolio could not be loaded. Reload to verify.");
+}
+
+async function deleteSelectedMutualFunds() {
+  const selectedEntries = getVisibleEntries().filter((entry) =>
+    entry.category === "Mutual Funds" &&
+    entry.sourceKind !== "zerodha" &&
+    selectedMutualFundIds.has(entry.id));
+  if (!selectedEntries.length) return;
+
+  if (!window.confirm(`Delete ${selectedEntries.length} selected mutual fund ${selectedEntries.length === 1 ? "entry" : "entries"}? This cannot be undone.`)) {
+    return;
+  }
+
+  mutualFundDeleteInProgress = true;
+  updateMutualFundBulkActions(getVisibleEntries());
+  try {
+    const { error } = await supabaseClient
+      .from("portfolio_entries")
+      .delete()
+      .in("id", selectedEntries.map((entry) => entry.id))
+      .eq("household_id", householdId);
+    if (error) {
+      console.error("Could not bulk delete mutual fund entries.", error);
+      showToast("Could not delete the selected mutual funds. Check your connection and try again.");
+      return;
+    }
+
+    selectedMutualFundIds.clear();
+    const refreshed = await loadEntriesFromCloud();
+    showToast(refreshed
+      ? `${selectedEntries.length} mutual fund ${selectedEntries.length === 1 ? "entry" : "entries"} deleted.`
+      : "Mutual funds were deleted, but the latest portfolio could not be loaded. Reload to verify.");
+  } finally {
+    mutualFundDeleteInProgress = false;
+    updateMutualFundBulkActions(getVisibleEntries());
+  }
 }
 
 function parseCsv(text) {
@@ -551,6 +813,331 @@ function parseCsv(text) {
   return rows;
 }
 
+const PDFJS_VERSION = "6.5.438";
+const MAX_CAS_PDF_SIZE = 20 * 1024 * 1024;
+const MAX_CAS_PDF_PAGES = 200;
+let casReviewCandidates = [];
+
+function pdfNumbers(items) {
+  return items.flatMap((item) => {
+    const matches = item.text.match(/[₹$]?\s*-?\d[\d,]*(?:\.\d+)?\s*%?/g) || [];
+    return matches
+      .filter((match) => !match.includes("%"))
+      .map((match) => Number(match.replace(/[₹$,\s]/g, "")))
+      .filter((value) => Number.isFinite(value) && value > 0);
+  });
+}
+
+function cleanCasName(text) {
+  return text
+    .replace(/[₹$]?\s*-?\d[\d,]*(?:\.\d+)?\s*%?/g, " ")
+    .replace(/\b(?:folio(?:\s*(?:no|number))?|units?|nav|market value|current value|cost value|invested value|purchase value|inr|rs\.?)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s:|,-]+|[\s:|,-]+$/g, "")
+    .trim();
+}
+
+function findCasEmails(text) {
+  const normalized = text.replace(/\s*@\s*/g, "@").replace(/\s*\.\s*/g, ".");
+  return normalized.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [];
+}
+
+function extractCasHolderEmail(lines) {
+  const labeledEmails = [];
+  lines.forEach((line, index) => {
+    if (!/\b(?:e-?mail)(?:\s*(?:id|address))?\b/i.test(line.text)) return;
+    const sameLineEmails = findCasEmails(line.text);
+    labeledEmails.push(...sameLineEmails);
+    if (!sameLineEmails.length && lines[index + 1]) {
+      const nearbyText = lines.slice(index + 1, index + 3).map((nextLine) => nextLine.text).join(" ");
+      labeledEmails.push(...findCasEmails(nearbyText));
+    }
+  });
+
+  const uniqueEmails = new Map(labeledEmails.map((email) => [email.toLocaleLowerCase(), email]));
+  return uniqueEmails.size === 1 ? uniqueEmails.values().next().value : "";
+}
+
+function isCasNonHoldingLine(text) {
+  const metadataLine = /\b(?:pan|permanent account number|folio(?:\s*(?:no|number))?|isin|statement date|transaction|opening balance|closing balance|grand total|total units|nav date|scheme name|fund house)\b/i.test(text);
+  const noticeLine = /\b(?:effective\s+from|has\s+been\s+changed|changed\s+to|entry\s+load|exit\s+load|scheme\s+re[\s-]?opens?|re[\s-]?opens?|after\s+years|conversion\s+to|open[\s-]?ended\s+scheme|if\s+redeemed|redeemed\s*\/\s*switched)\b/i.test(text) ||
+    /\bw\s*\.?\s*e\s*\.?\s*f\s*\.?/i.test(text);
+  return metadataLine || noticeLine;
+}
+
+function isCasSchemeLine(text) {
+  const normalized = text.toLocaleLowerCase();
+  if (isCasNonHoldingLine(text) || /\b(?:market value|current value|cost value|invested value)\b/.test(normalized)) {
+    return false;
+  }
+  return /\b(?:navi|quant|fund|scheme|mutual|equity|debt|liquid|growth|dividend|direct|regular|index|hybrid|elss|small cap|large cap|mid cap|flexi|multi cap|balanced|overnight|arbitrage|fof)\b/i.test(text);
+}
+
+function makePdfLines(textContent) {
+  const items = textContent.items
+    .filter((item) => typeof item.str === "string" && item.str.trim())
+    .map((item) => ({
+      text: item.str.trim(),
+      x: item.transform?.[4] || 0,
+      y: item.transform?.[5] || 0,
+    }))
+    .sort((left, right) => right.y - left.y || left.x - right.x);
+  const lines = [];
+  for (const item of items) {
+    const current = lines.at(-1);
+    if (current && Math.abs(current.y - item.y) <= 2.5) current.items.push(item);
+    else lines.push({ y: item.y, items: [item] });
+  }
+  return lines.map((line) => ({
+    y: line.y,
+    items: line.items,
+    text: line.items.map((item) => item.text).join(" "),
+  }));
+}
+
+function extractCasCandidates(lines) {
+  const candidates = [];
+  let pendingScheme = null;
+  for (const line of lines) {
+    if (isCasNonHoldingLine(line.text)) {
+      pendingScheme = null;
+      continue;
+    }
+    const schemeLine = isCasSchemeLine(line.text);
+    const numbers = pdfNumbers(line.items);
+    if (!numbers.length) {
+      if (schemeLine) pendingScheme = { text: line.text, y: line.y };
+      continue;
+    }
+
+    const nearbyScheme = pendingScheme && Math.abs(pendingScheme.y - line.y) <= 20
+      ? pendingScheme.text
+      : "";
+    const sourceText = schemeLine ? line.text : nearbyScheme;
+    pendingScheme = null;
+    if (!sourceText || candidates.length >= 500) continue;
+
+    const name = cleanCasName(sourceText);
+    const value = numbers.at(-1);
+    if (!name || !Number.isFinite(value) || value <= 0) continue;
+    candidates.push({
+      name,
+      value: String(value),
+      sourceLine: (sourceText === line.text ? line.text : `${sourceText} ${line.text}`)
+        .replace(/\s+/g, " ")
+        .slice(0, 240),
+      included: numbers.length >= 2,
+    });
+  }
+  return candidates;
+}
+
+async function extractCasPdf(file) {
+  const pdfjsLib = await import(`https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/pdf.mjs`);
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/pdf.worker.mjs`;
+
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  let passwordCancelled = false;
+  let passwordAttempts = 0;
+  loadingTask.onPassword = (updatePassword) => {
+    requestCasPdfPassword(passwordAttempts > 0).then((password) => {
+      if (password === null) {
+        passwordCancelled = true;
+        void loadingTask.destroy();
+        return;
+      }
+      passwordAttempts += 1;
+      updatePassword(password);
+    });
+  };
+
+  let pdf;
+  try {
+    pdf = await loadingTask.promise;
+    if (pdf.numPages > MAX_CAS_PDF_PAGES) {
+      throw new Error(`This PDF has more than ${MAX_CAS_PDF_PAGES} pages. Export a shorter statement and try again.`);
+    }
+    const lines = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      lines.push(...makePdfLines(await page.getTextContent()));
+    }
+    if (!lines.length) {
+      throw new Error("No selectable text was found. Scanned/image-only PDFs are not supported; use a searchable CAS PDF or CSV.");
+    }
+    const holderEmail = extractCasHolderEmail(lines);
+    return extractCasCandidates(lines).map((candidate) => ({ ...candidate, holder: holderEmail }));
+  } catch (error) {
+    if (passwordCancelled) return null;
+    throw error;
+  } finally {
+    await loadingTask.destroy();
+  }
+}
+
+function requestCasPdfPassword(isRetry) {
+  return new Promise((resolve) => {
+    const dialog = document.querySelector("#cas-password-dialog");
+    const form = document.querySelector("#cas-password-form");
+    const input = document.querySelector("#cas-password-input");
+    const message = document.querySelector("#cas-password-message");
+    const cancelButton = document.querySelector("#cas-password-cancel");
+    let completed = false;
+    message.textContent = isRetry
+      ? "That password was not accepted. Try again. It is used only in this browser."
+      : "Enter the PDF password. It is used only in this browser.";
+    input.value = "";
+
+    const finish = (password) => {
+      if (completed) return;
+      completed = true;
+      input.value = "";
+      form.removeEventListener("submit", onSubmit);
+      cancelButton.removeEventListener("click", onCancel);
+      dialog.removeEventListener("cancel", onCancel);
+      dialog.close();
+      resolve(password);
+    };
+    const onSubmit = (event) => {
+      event.preventDefault();
+      finish(input.value);
+    };
+    const onCancel = (event) => {
+      if (event.type === "cancel") event.preventDefault();
+      finish(null);
+    };
+
+    form.addEventListener("submit", onSubmit);
+    cancelButton.addEventListener("click", onCancel);
+    dialog.addEventListener("cancel", onCancel);
+    dialog.showModal();
+    input.focus();
+  });
+}
+
+function updateCasReviewCount() {
+  const rows = [...document.querySelectorAll("#cas-review-body tr")];
+  const selected = rows.filter((row) => row.querySelector("[data-cas-include]").checked);
+  const valid = selected.filter((row) => {
+    const name = row.querySelector("[data-cas-name]").value.trim();
+    const holderInput = row.querySelector("[data-cas-holder]");
+    const value = Number(row.querySelector("[data-cas-value]").value);
+    const nameTooLong = Array.from(name).length > 60;
+    row.querySelector("[data-cas-name-error]").hidden = !nameTooLong;
+    const holderValid = holderInput.validity.valid && Array.from(holderInput.value.trim()).length <= 254;
+    row.querySelector("[data-cas-holder-error]").hidden = holderValid;
+    return name && !nameTooLong && holderValid &&
+      Number.isFinite(value) && value > 0;
+  });
+  const importButton = document.querySelector("#cas-review-import");
+  importButton.disabled = valid.length === 0 || valid.length !== selected.length;
+  importButton.textContent = valid.length
+    ? `Import ${valid.length} selected`
+    : "Import selected";
+  const overlongNames = selected.filter((row) =>
+    Array.from(row.querySelector("[data-cas-name]").value.trim()).length > 60).length;
+  const invalidHolders = selected.filter((row) => {
+    const holder = row.querySelector("[data-cas-holder]");
+    return !holder.validity.valid || Array.from(holder.value.trim()).length > 254;
+  }).length;
+  document.querySelector("#cas-review-count").textContent =
+    `${casReviewCandidates.filter((candidate) => !candidate.manual).length} PDF candidate(s); ${selected.length} selected.` +
+    (overlongNames ? ` Shorten ${overlongNames} name(s) to 60 characters or fewer.` : "") +
+    (invalidHolders ? ` Add a valid CAS holder email for ${invalidHolders} selected row(s).` : "");
+}
+
+function renderCasReviewRows() {
+  const body = document.querySelector("#cas-review-body");
+  body.replaceChildren();
+  for (const candidate of casReviewCandidates) {
+    const row = document.createElement("tr");
+    const includeCell = document.createElement("td");
+    const include = document.createElement("input");
+    include.type = "checkbox";
+    include.checked = candidate.included;
+    include.dataset.casInclude = "";
+    include.setAttribute("aria-label", `Include ${candidate.name || "manual entry"}`);
+    includeCell.append(include);
+
+    const nameCell = document.createElement("td");
+    const name = document.createElement("input");
+    name.type = "text";
+    name.maxLength = 60;
+    name.value = candidate.name;
+    name.placeholder = "Mutual fund scheme name";
+    name.dataset.casName = "";
+    name.setAttribute("aria-label", "Fund name");
+    const nameError = document.createElement("small");
+    nameError.className = "cas-review-error";
+    nameError.dataset.casNameError = "";
+    nameError.hidden = true;
+    nameError.textContent = "Database limit: 60 characters. Shorten this name.";
+    nameCell.append(name, nameError);
+
+    const holderCell = document.createElement("td");
+    const holder = document.createElement("input");
+    holder.type = "email";
+    holder.maxLength = 254;
+    holder.required = true;
+    holder.value = candidate.holder || "";
+    holder.placeholder = "Email from CAS PDF";
+    holder.dataset.casHolder = "";
+    holder.setAttribute("aria-label", `Holder email for ${candidate.name || "manual entry"}`);
+    const holderError = document.createElement("small");
+    holderError.className = "cas-review-error";
+    holderError.dataset.casHolderError = "";
+    holderError.hidden = true;
+    holderError.textContent = "Enter the holder email from the CAS (up to 254 characters).";
+    holderCell.append(holder, holderError);
+
+    const valueCell = document.createElement("td");
+    const value = document.createElement("input");
+    value.type = "number";
+    value.min = "0.01";
+    value.step = "0.01";
+    value.inputMode = "decimal";
+    value.value = candidate.value;
+    value.dataset.casValue = "";
+    value.setAttribute("aria-label", `Current value for ${candidate.name || "manual entry"}`);
+    valueCell.append(value);
+
+    const sourceCell = document.createElement("td");
+    sourceCell.textContent = candidate.sourceLine;
+    sourceCell.className = "cas-raw-cell";
+    row.append(includeCell, nameCell, holderCell, valueCell, sourceCell);
+    body.append(row);
+  }
+  updateCasReviewCount();
+}
+
+function openCasReview(candidates) {
+  casReviewCandidates = candidates;
+  const intro = document.querySelector("#cas-review-intro");
+  intro.textContent = candidates.length
+    ? "The PDF is read in this browser and is not uploaded. Verify each scheme name, holder email, and current market value; enter the statement email if it was not detected. Rows with only one detected number start unchecked."
+    : "The PDF is read in this browser and is not uploaded. No likely fund rows were detected, so add the scheme names, holder emails, and values manually below.";
+  renderCasReviewRows();
+  document.querySelector("#cas-review-dialog").showModal();
+}
+
+async function importCasPdf(file) {
+  if (file.size > MAX_CAS_PDF_SIZE) {
+    showToast("CAS PDF files must be smaller than 20 MB.");
+    return;
+  }
+  try {
+    const candidates = await extractCasPdf(file);
+    if (candidates === null) {
+      showToast("PDF import canceled.");
+      return;
+    }
+    openCasReview(candidates);
+  } catch (error) {
+    showToast(error.message || "Could not read this PDF. Try a searchable CAS PDF or CSV.");
+  }
+}
+
 async function importCsvFile(file) {
   if (file.size > 5 * 1024 * 1024) {
     showToast("CSV files must be smaller than 5 MB.");
@@ -569,8 +1156,11 @@ async function importCsvFile(file) {
     type: headers.indexOf("type"),
     category: headers.indexOf("category"),
     value: headers.indexOf("current value (inr)"),
+    holder: headers.indexOf("holder"),
+    quantityGrams: headers.indexOf("quantity (g)"),
+    goldPurityKarat: headers.indexOf("purity (k)"),
   };
-  if (Object.values(columns).some((column) => column < 0)) {
+  if ([columns.name, columns.type, columns.category, columns.value].some((column) => column < 0)) {
     showToast("This CSV is missing OurNetWorth columns. Export a CSV from the previous app and try again.");
     return;
   }
@@ -581,17 +1171,36 @@ async function importCsvFile(file) {
     const type = row[columns.type]?.trim().toLocaleLowerCase();
     const category = row[columns.category]?.trim();
     const value = Number(row[columns.value]?.replaceAll(",", "").trim());
+    const holder = (columns.holder >= 0 ? row[columns.holder]?.trim() : "") || getDefaultHolder();
+    const gramsText = columns.quantityGrams >= 0 ? row[columns.quantityGrams]?.trim() || "" : "";
+    const purityText = columns.goldPurityKarat >= 0 ? row[columns.goldPurityKarat]?.trim() || "" : "";
+    const hasGoldDetails = Boolean(gramsText || purityText);
+    const quantityGrams = hasGoldDetails ? Number(gramsText) : null;
+    const goldPurityKarat = hasGoldDetails ? Number(purityText) : null;
+    const goldDetailsValid = !hasGoldDetails || (
+      category === "Gold" &&
+      gramsText &&
+      purityText &&
+      Number.isFinite(quantityGrams) &&
+      quantityGrams > 0 &&
+      quantityGrams <= 999999999.999 &&
+      [18, 22, 24].includes(goldPurityKarat)
+    );
     if (!name || (type !== "asset" && type !== "liability") ||
-      categoryConfig[category]?.kind !== type || !Number.isFinite(value) || value <= 0) {
-      showToast(`CSV row ${index + 2} has an invalid name, category, type, or value. Nothing was imported.`);
+      !holder || Array.from(holder).length > 254 || categoryConfig[category]?.kind !== type ||
+      !Number.isFinite(value) || value <= 0 || !goldDetailsValid) {
+      showToast(`CSV row ${index + 2} has invalid entry details. Check the name, holder, category, value, and any gold weight/purity fields. Nothing was imported.`);
       return;
     }
     imported.push({
       household_id: householdId,
       name,
+      holder,
       category,
       entry_type: type,
       value,
+      quantity_grams: quantityGrams,
+      gold_purity_karat: goldPurityKarat,
     });
   }
   if (!imported.length) {
@@ -612,6 +1221,50 @@ async function importCsvFile(file) {
     : "Entries were imported, but the latest portfolio could not be loaded. Reload to verify.");
 }
 
+async function importCasReviewRows() {
+  if (!supabaseClient || !householdId) {
+    showToast("Sign in to your household before importing mutual fund entries.");
+    return;
+  }
+  const rows = [...document.querySelectorAll("#cas-review-body tr")];
+  const selectedRows = rows.filter((row) => row.querySelector("[data-cas-include]").checked);
+  const imported = selectedRows
+    .map((row) => ({
+      household_id: householdId,
+      name: row.querySelector("[data-cas-name]").value.trim(),
+      holder: row.querySelector("[data-cas-holder]").value.trim(),
+      category: "Mutual Funds",
+      entry_type: "asset",
+      value: Number(row.querySelector("[data-cas-value]").value),
+    }));
+  if (!imported.length || imported.some((entry) =>
+    !entry.name || Array.from(entry.name).length > 60 || !entry.holder ||
+    Array.from(entry.holder).length > 254 || !Number.isFinite(entry.value) || entry.value <= 0) ||
+    selectedRows.some((row) => !row.querySelector("[data-cas-holder]").validity.valid)) {
+    updateCasReviewCount();
+    return;
+  }
+  const button = document.querySelector("#cas-review-import");
+  button.disabled = true;
+  const { error } = await supabaseClient.from("portfolio_entries").insert(imported);
+  if (error) {
+    console.error("Could not import CAS holdings.", error);
+    const constraintMessage = error.code === "23514" ? error.message || "" : "";
+    showToast(constraintMessage.includes("portfolio_entries_name_check")
+      ? "Fund names must be between 1 and 60 characters. Shorten the names and retry."
+      : constraintMessage.includes("portfolio_entries_holder_check")
+        ? "Holder emails must be between 1 and 254 characters. Correct the email and retry."
+        : "CAS import failed. No entries were added; check your connection and try again.");
+    updateCasReviewCount();
+    return;
+  }
+  document.querySelector("#cas-review-dialog").close();
+  const refreshed = await loadEntriesFromCloud();
+  showToast(refreshed
+    ? `${imported.length} mutual fund ${imported.length === 1 ? "entry" : "entries"} imported.`
+    : "Mutual fund entries were imported, but the latest portfolio could not be loaded. Reload to verify.");
+}
+
 document.querySelectorAll(".nav-item").forEach((button) => {
   button.addEventListener("click", () => {
     activeView = button.dataset.view;
@@ -627,6 +1280,7 @@ document.querySelectorAll(".nav-item").forEach((button) => {
     document.querySelector("#page-crumb").textContent = crumb;
     document.querySelector("#holdings-title").textContent = title;
     document.querySelector("#holdings-description").textContent = description;
+    updateCategoryFilterOptions();
     renderTable();
     document.querySelector("#holdings-section").scrollIntoView({ behavior: "smooth", block: "start" });
   });
@@ -642,8 +1296,44 @@ document.querySelector("#kite-connect-button").addEventListener("click", connect
 document.querySelector("#kite-sync-button").addEventListener("click", syncZerodha);
 document.querySelector("#close-dialog").addEventListener("click", () => elements.dialog.close());
 document.querySelector("#cancel-dialog").addEventListener("click", () => elements.dialog.close());
-elements.type.addEventListener("change", () => updateCategoryOptions());
+elements.type.addEventListener("change", () => {
+  updateCategoryOptions();
+  updateGoldFields(true);
+});
+elements.category.addEventListener("change", () => {
+  updateFormNote();
+  updateGoldFields(true);
+});
+elements.goldWeight.addEventListener("input", updateGoldValuation);
+elements.goldPurity.addEventListener("change", updateGoldValuation);
+elements.goldRateRefresh.addEventListener("click", fetchCurrentGoldRate);
 elements.search.addEventListener("input", renderTable);
+elements.categoryFilter.addEventListener("change", renderTable);
+elements.selectVisibleMutualFunds.addEventListener("click", () => {
+  getVisibleEntries().forEach((entry) => {
+    if (entry.category === "Mutual Funds" && entry.sourceKind !== "zerodha") {
+      selectedMutualFundIds.add(entry.id);
+    }
+  });
+  renderTable();
+});
+elements.clearMutualFundSelection.addEventListener("click", () => {
+  selectedMutualFundIds.clear();
+  renderTable();
+});
+elements.deleteSelectedMutualFunds.addEventListener("click", deleteSelectedMutualFunds);
+document.querySelectorAll(".table-sort-button").forEach((button) => {
+  button.addEventListener("click", () => {
+    const column = button.dataset.sort;
+    if (sortColumn === column) {
+      sortDirection = sortDirection === "asc" ? "desc" : "asc";
+    } else {
+      sortColumn = column;
+      sortDirection = column === "value" || column === "updated" ? "desc" : "asc";
+    }
+    renderTable();
+  });
+});
 elements.dialog.addEventListener("click", (event) => {
   if (event.target === elements.dialog) elements.dialog.close();
 });
@@ -651,18 +1341,42 @@ elements.dialog.addEventListener("click", (event) => {
 elements.form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const data = new FormData(elements.form);
+  const isGold = elements.type.value === "asset" && elements.category.value === "Gold";
+  const quantityGrams = isGold ? Number(data.get("quantity_grams")) : null;
+  const goldPurityKarat = isGold ? Number(data.get("gold_purity_karat")) : null;
+  const goldDetailsValid = !isGold || (
+    Number.isFinite(quantityGrams) &&
+    quantityGrams > 0 &&
+    quantityGrams <= 999999999.999 &&
+    [18, 22, 24].includes(goldPurityKarat) &&
+    Number.isFinite(goldRatesByPurity?.[goldPurityKarat]) &&
+    goldRatesByPurity[goldPurityKarat] > 0
+  );
+  const value = isGold
+    ? goldDetailsValid
+      ? goldRatesByPurity[goldPurityKarat] * quantityGrams
+      : Number.NaN
+    : Number(data.get("value"));
   const entry = {
     name: String(data.get("name")).trim(),
+    holder: String(data.get("holder")).trim(),
     category: String(data.get("category")),
     type: String(data.get("type")),
-    value: Number(data.get("value")),
+    value,
+    quantityGrams,
+    goldPurityKarat,
   };
-  if (!entry.name || entry.name.length > 60 || !Number.isFinite(entry.value) || entry.value <= 0 ||
-    categoryConfig[entry.category]?.kind !== entry.type) {
-    showToast("Enter a name, category, and value greater than zero.");
+  if (!goldDetailsValid) {
+    showToast("Enter a valid gold weight and fetch the current rate before saving.");
     return;
   }
-  const button = document.querySelector("#save-entry-button");
+  if (!entry.name || entry.name.length > 60 || !entry.holder || Array.from(entry.holder).length > 254 ||
+    !Number.isFinite(entry.value) || entry.value <= 0 ||
+    categoryConfig[entry.category]?.kind !== entry.type) {
+    showToast("Enter a name, asset holder, category, and value greater than zero.");
+    return;
+  }
+  const button = elements.saveEntryButton;
   button.disabled = true;
   const saved = await saveEntry(entry);
   button.disabled = false;
@@ -686,6 +1400,13 @@ elements.body.addEventListener("click", (event) => {
     if (entry) deleteEntry(entry.id, entry.name);
   }
 });
+elements.body.addEventListener("change", (event) => {
+  const checkbox = event.target.closest("input[data-select-mutual-fund]");
+  if (!checkbox) return;
+  if (checkbox.checked) selectedMutualFundIds.add(checkbox.dataset.selectMutualFund);
+  else selectedMutualFundIds.delete(checkbox.dataset.selectMutualFund);
+  updateMutualFundBulkActions(getVisibleEntries());
+});
 
 document.querySelector("#balance-toggle").addEventListener("click", (event) => {
   hiddenBalances = !hiddenBalances;
@@ -700,9 +1421,10 @@ document.querySelector("#privacy-info").addEventListener("click", () => {
 });
 
 document.querySelector("#export-button").addEventListener("click", () => {
-  const rows = [["Name", "Type", "Category", "Current value (INR)", "Last updated", "Source"]];
+  const rows = [["Name", "Holder", "Type", "Category", "Current value (INR)", "Quantity (g)", "Purity (K)", "Last updated", "Source"]];
   entries.forEach((entry) => rows.push([
-    entry.name, entry.type, entry.category, String(entry.value), entry.updated || "",
+    entry.name, entry.holder, entry.type, entry.category, String(entry.value),
+    entry.quantityGrams ?? "", entry.goldPurityKarat ?? "", entry.updated || "",
     entry.sourceKind === "zerodha" ? "Zerodha" : "Manual",
   ]));
   const csv = rows.map((row) => row.map((field) => `"${String(field).replaceAll('"', '""')}"`).join(",")).join("\r\n");
@@ -720,8 +1442,62 @@ document.querySelector("#import-button").addEventListener("click", () => {
 });
 document.querySelector("#import-file").addEventListener("change", (event) => {
   const [file] = event.target.files;
-  if (file) importCsvFile(file);
+  if (file) {
+    if (file.type === "application/pdf" || file.name.toLocaleLowerCase().endsWith(".pdf")) importCasPdf(file);
+    else importCsvFile(file);
+  }
   event.target.value = "";
+});
+document.querySelector("#cas-review-body").addEventListener("input", updateCasReviewCount);
+document.querySelector("#cas-review-body").addEventListener("change", (event) => {
+  if (event.target.matches("[data-cas-include]")) {
+    const rowIndex = [...event.target.closest("tbody").rows].indexOf(event.target.closest("tr"));
+    casReviewCandidates[rowIndex].included = event.target.checked;
+  }
+  updateCasReviewCount();
+});
+document.querySelector("#cas-select-all").addEventListener("click", () => {
+  casReviewCandidates.forEach((candidate) => {
+    candidate.included = true;
+  });
+  document.querySelectorAll("#cas-review-body [data-cas-include]").forEach((checkbox) => {
+    checkbox.checked = true;
+  });
+  updateCasReviewCount();
+});
+document.querySelector("#cas-deselect-all").addEventListener("click", () => {
+  casReviewCandidates.forEach((candidate) => {
+    candidate.included = false;
+  });
+  document.querySelectorAll("#cas-review-body [data-cas-include]").forEach((checkbox) => {
+    checkbox.checked = false;
+  });
+  updateCasReviewCount();
+});
+document.querySelector("#cas-add-row").addEventListener("click", () => {
+  [...document.querySelectorAll("#cas-review-body tr")].forEach((row, index) => {
+    const candidate = casReviewCandidates[index];
+    candidate.name = row.querySelector("[data-cas-name]").value;
+    candidate.holder = row.querySelector("[data-cas-holder]").value;
+    candidate.value = row.querySelector("[data-cas-value]").value;
+    candidate.included = row.querySelector("[data-cas-include]").checked;
+  });
+  casReviewCandidates.push({
+    name: "",
+    holder: "",
+    value: "",
+    sourceLine: "Added manually",
+    included: true,
+    manual: true,
+  });
+  renderCasReviewRows();
+});
+document.querySelector("#cas-review-import").addEventListener("click", importCasReviewRows);
+document.querySelector("#cas-review-close").addEventListener("click", () => {
+  document.querySelector("#cas-review-dialog").close();
+});
+document.querySelector("#cas-review-cancel").addEventListener("click", () => {
+  document.querySelector("#cas-review-dialog").close();
 });
 
 document.querySelector("#sign-out-button").addEventListener("click", async () => {

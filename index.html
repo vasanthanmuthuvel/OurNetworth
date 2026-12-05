@@ -3,13 +3,13 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f5f7f6">
+    <meta name="theme-color" content="#f4f6f8">
     <meta name="description" content="A private, simple dashboard for tracking your net worth.">
     <title>OurNetWorth — Your financial picture, clearly.</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css?v=portfolio-nps-1">
   </head>
   <body>
     <main class="auth-gate" id="auth-gate">
@@ -109,8 +109,8 @@
             <button class="icon-button export-button" id="export-button" type="button" aria-label="Export portfolio as CSV" title="Export as CSV">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11m0 0 4-4m-4 4-4-4M5 16.5v3h14v-3"/></svg>
             </button>
-            <button class="button button-secondary import-button" id="import-button" type="button">Import CSV</button>
-            <input id="import-file" type="file" accept=".csv,text/csv" hidden>
+            <button class="button button-secondary import-button" id="import-button" type="button" aria-label="Import a CSV or mutual fund CAS PDF" title="Import a CSV or mutual fund CAS PDF">Import</button>
+            <input id="import-file" type="file" accept=".csv,text/csv,.pdf,application/pdf" hidden>
             <button class="button button-secondary signout-button" id="sign-out-button" type="button" aria-label="Sign out">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h5m5-4 4-3-4-3m4 3H9"/></svg><span>Sign out</span>
             </button>
@@ -195,14 +195,38 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg>
                   <input id="search-input" type="search" placeholder="Search entries" aria-label="Search entries">
                 </label>
+                <label class="filter-box">
+                  <span class="sr-only">Filter by category</span>
+                  <select class="category-filter" id="category-filter" aria-label="Filter by category">
+                    <option value="">All categories</option>
+                  </select>
+                </label>
                 <button class="button button-secondary broker-button" id="kite-connect-button" type="button">Connect Zerodha</button>
                 <button class="button button-secondary broker-button" id="kite-sync-button" type="button" hidden>Sync stocks</button>
                 <button class="button button-secondary holdings-add" id="holdings-add-button" type="button"><span aria-hidden="true">+</span> Add entry</button>
               </div>
             </div>
+            <div class="bulk-actions" id="mutual-fund-bulk-actions" hidden>
+              <span class="bulk-selection-count" id="mutual-fund-selection-count">0 mutual funds selected</span>
+              <div class="bulk-action-buttons">
+                <button class="button button-secondary" id="select-visible-mutual-funds" type="button">Select all visible</button>
+                <button class="button button-secondary" id="clear-mutual-fund-selection" type="button" hidden>Clear selection</button>
+                <button class="button button-danger" id="delete-selected-mutual-funds" type="button" disabled>Delete selected</button>
+              </div>
+            </div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th scope="col">NAME</th><th scope="col">CATEGORY</th><th scope="col">TYPE</th><th scope="col">LAST UPDATED</th><th scope="col" class="amount-heading">CURRENT VALUE</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                <thead>
+                  <tr>
+                    <th scope="col" data-sort-column="name" aria-sort="none"><button class="table-sort-button" type="button" data-sort="name">NAME <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
+                    <th scope="col" data-sort-column="holder" aria-sort="none"><button class="table-sort-button" type="button" data-sort="holder">HOLDER <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
+                    <th scope="col" data-sort-column="category" aria-sort="none"><button class="table-sort-button" type="button" data-sort="category">CATEGORY <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
+                    <th scope="col" data-sort-column="type" aria-sort="none"><button class="table-sort-button" type="button" data-sort="type">TYPE <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
+                    <th scope="col" data-sort-column="updated" aria-sort="none"><button class="table-sort-button" type="button" data-sort="updated">LAST UPDATED <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
+                    <th scope="col" class="amount-heading" data-sort-column="value" aria-sort="descending"><button class="table-sort-button" type="button" data-sort="value">CURRENT VALUE <span class="sort-indicator" aria-hidden="true">↓</span></button></th>
+                    <th scope="col"><span class="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
                 <tbody id="holdings-body"></tbody>
               </table>
               <div class="empty-state" id="empty-state" hidden>
@@ -229,9 +253,16 @@
         </div>
         <div class="form-grid">
           <label class="field full-field">Entry name<input name="name" required maxlength="60" placeholder="e.g. HDFC Bank savings"></label>
+          <label class="field full-field">Asset holder<input name="holder" required maxlength="254" placeholder="Your name, spouse, or joint"></label>
           <label class="field">Entry type<select name="type" id="entry-type"><option value="asset">Asset</option><option value="liability">Liability</option></select></label>
           <label class="field">Category<select name="category" id="entry-category" required></select></label>
-          <label class="field full-field">Current value <span class="field-hint">(INR)</span><div class="currency-input"><span>₹</span><input name="value" type="number" required min="0.01" step="0.01" inputmode="decimal" placeholder="0.00"></div></label>
+          <label class="field" id="gold-weight-field" hidden>Gold weight (grams)<input name="quantity_grams" id="gold-weight" type="number" min="0.001" step="0.001" max="999999999.999" inputmode="decimal" placeholder="e.g. 10"></label>
+          <label class="field" id="gold-purity-field" hidden>Gold purity<select name="gold_purity_karat" id="gold-purity"><option value="24">24K</option><option value="22" selected>22K</option><option value="18">18K</option></select></label>
+          <div class="gold-rate-panel full-field" id="gold-rate-panel" hidden>
+            <span id="gold-rate-status" role="status" aria-live="polite"></span>
+            <button class="button button-secondary" id="gold-rate-refresh" type="button">Refresh rate</button>
+          </div>
+          <label class="field full-field">Current value <span class="field-hint">(INR)</span><div class="currency-input"><span>₹</span><input name="value" id="entry-value" type="number" required min="0.01" step="0.01" inputmode="decimal" placeholder="0.00"></div></label>
           <p class="form-note full-field" id="form-note">For insurance, enter the current surrender value—not the sum assured.</p>
         </div>
         <div class="dialog-actions">
@@ -240,9 +271,60 @@
         </div>
       </form>
     </dialog>
+    <dialog class="cas-review-dialog" id="cas-review-dialog" aria-labelledby="cas-review-title">
+      <section class="cas-review-content">
+        <div class="dialog-header">
+          <div>
+            <span class="dialog-eyebrow">LOCAL PDF IMPORT</span>
+            <h2 id="cas-review-title">Review mutual fund values</h2>
+          </div>
+          <button class="icon-button close-dialog" type="button" id="cas-review-close" aria-label="Close review">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <p class="cas-review-intro" id="cas-review-intro">The PDF is read in this browser and is not uploaded. Verify each scheme name and current market value before importing.</p>
+        <div class="cas-review-toolbar">
+          <span class="cas-review-count" id="cas-review-count" role="status" aria-live="polite"></span>
+          <div class="cas-review-actions">
+            <button class="button button-secondary" id="cas-select-all" type="button">Select all</button>
+            <button class="button button-secondary" id="cas-deselect-all" type="button">Deselect all</button>
+            <button class="button button-secondary" id="cas-add-row" type="button">Add row</button>
+          </div>
+        </div>
+        <div class="cas-review-table-wrap">
+          <table class="cas-review-table">
+            <thead>
+              <tr><th scope="col">Include</th><th scope="col">Fund name</th><th scope="col">Holder email</th><th scope="col">Current value (INR)</th><th scope="col">Text found in PDF</th></tr>
+            </thead>
+            <tbody id="cas-review-body"></tbody>
+          </table>
+        </div>
+        <p class="cas-review-note">Only selected rows will be added to the shared household. Holder email is read from the statement when available; the importing account is never used as a fallback. Names are limited to 60 characters. PDF text extraction can misread statement layouts; check the value against your CAS. Scanned/image-only PDFs need searchable text first. Importing adds entries and does not replace existing ones.</p>
+        <div class="dialog-actions">
+          <button class="button button-secondary" type="button" id="cas-review-cancel">Cancel</button>
+          <button class="button button-primary" type="button" id="cas-review-import" disabled>Import selected</button>
+        </div>
+      </section>
+    </dialog>
+    <dialog class="cas-password-dialog" id="cas-password-dialog" aria-labelledby="cas-password-title">
+      <form id="cas-password-form">
+        <div class="dialog-header">
+          <div>
+            <span class="dialog-eyebrow">PASSWORD-PROTECTED STATEMENT</span>
+            <h2 id="cas-password-title">Unlock your CAS PDF</h2>
+          </div>
+        </div>
+        <p id="cas-password-message">Enter the PDF password. It is used only in this browser.</p>
+        <label class="field">PDF password<input id="cas-password-input" type="password" autocomplete="off" required></label>
+        <div class="dialog-actions">
+          <button class="button button-secondary" type="button" id="cas-password-cancel">Cancel</button>
+          <button class="button button-primary" type="submit">Unlock PDF</button>
+        </div>
+      </form>
+    </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="config.js"></script>
-    <script src="app.js"></script>
+    <script src="app.js?v=portfolio-nps-1"></script>
   </body>
 </html>

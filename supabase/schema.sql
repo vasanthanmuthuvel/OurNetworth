@@ -16,9 +16,12 @@ create table if not exists public.portfolio_entries (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households (id) on delete cascade,
   name text not null check (char_length(name) between 1 and 60),
+  holder text not null default 'Unassigned',
   category text not null,
   entry_type text not null check (entry_type in ('asset', 'liability')),
   value numeric(16, 2) not null check (value > 0),
+  quantity_grams numeric(12, 3),
+  gold_purity_karat smallint,
   source_kind text not null default 'manual' check (source_kind in ('manual', 'zerodha')),
   source_owner_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   source_key text not null default gen_random_uuid()::text,
@@ -29,10 +32,34 @@ create table if not exists public.portfolio_entries (
     or
     (entry_type = 'asset' and category in (
       'Mutual Funds', 'Stocks', 'Fixed Deposits', 'Insurance',
-      'Real Estate', 'Gold', 'Cash', 'Other'
+      'Real Estate', 'NPS', 'Gold', 'Cash', 'Other'
     ))
+  ),
+  constraint portfolio_entries_holder_check check (char_length(holder) between 1 and 254),
+  constraint portfolio_entries_gold_details_check check (
+    (quantity_grams is null and gold_purity_karat is null)
+    or (
+      quantity_grams is not null
+      and gold_purity_karat is not null
+      and category = 'Gold'
+      and entry_type = 'asset'
+      and quantity_grams > 0
+      and gold_purity_karat in (18, 22, 24)
+    )
   )
 );
+
+alter table public.portfolio_entries
+  drop constraint if exists portfolio_entries_category_type_check;
+alter table public.portfolio_entries
+  add constraint portfolio_entries_category_type_check check (
+    (entry_type = 'liability' and category = 'Loans')
+    or
+    (entry_type = 'asset' and category in (
+      'Mutual Funds', 'Stocks', 'Fixed Deposits', 'Insurance',
+      'Real Estate', 'NPS', 'Gold', 'Cash', 'Other'
+    ))
+  );
 
 alter table public.portfolio_entries
   add column if not exists source_kind text not null default 'manual';
@@ -40,6 +67,14 @@ alter table public.portfolio_entries
   add column if not exists source_owner_id uuid references auth.users (id) on delete cascade;
 alter table public.portfolio_entries
   add column if not exists source_key text;
+alter table public.portfolio_entries
+  add column if not exists holder text;
+alter table public.portfolio_entries
+  add column if not exists quantity_grams numeric(12, 3);
+alter table public.portfolio_entries
+  add column if not exists gold_purity_karat smallint;
+alter table public.portfolio_entries
+  drop constraint if exists portfolio_entries_holder_check;
 
 update public.portfolio_entries as entry
 set source_owner_id = membership.user_id
@@ -68,6 +103,41 @@ alter table public.portfolio_entries
   alter column source_owner_id set not null,
   alter column source_key set default gen_random_uuid()::text,
   alter column source_key set not null;
+
+update public.portfolio_entries
+set holder = 'Unassigned'
+where holder is null;
+
+alter table public.portfolio_entries
+  alter column holder set default 'Unassigned',
+  alter column holder set not null;
+
+alter table public.portfolio_entries
+  add constraint portfolio_entries_holder_check check (char_length(holder) between 1 and 254);
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_catalog.pg_constraint
+    where conname = 'portfolio_entries_gold_details_check'
+      and conrelid = 'public.portfolio_entries'::regclass
+  ) then
+    alter table public.portfolio_entries
+      add constraint portfolio_entries_gold_details_check check (
+        (quantity_grams is null and gold_purity_karat is null)
+        or (
+          quantity_grams is not null
+          and gold_purity_karat is not null
+          and category = 'Gold'
+          and entry_type = 'asset'
+          and quantity_grams > 0
+          and gold_purity_karat in (18, 22, 24)
+        )
+      );
+  end if;
+end;
+$$;
 
 do $$
 begin
@@ -207,6 +277,7 @@ revoke all on public.households, public.household_members, public.portfolio_entr
 revoke all on public.private_kite_connections, public.private_kite_oauth_states from anon, authenticated;
 grant usage on schema public to authenticated;
 grant select on public.households, public.household_members to authenticated;
+grant select on public.household_members to service_role;
 grant select, insert, update, delete on public.portfolio_entries to authenticated;
 grant all on public.private_kite_connections, public.private_kite_oauth_states to service_role;
 
@@ -236,9 +307,11 @@ begin
 
   if exists (
     select 1
-    from jsonb_to_recordset(p_entries) as item(name text, source_key text, value numeric)
+    from jsonb_to_recordset(p_entries) as item(name text, holder text, source_key text, value numeric)
     where item.name is null
       or pg_catalog.char_length(item.name) not between 1 and 60
+      or item.holder is null
+      or pg_catalog.char_length(item.holder) not between 1 and 254
       or item.source_key is null
       or item.source_key !~ '^[A-Z0-9]+-[0-9]+$'
       or item.value is null
@@ -249,7 +322,7 @@ begin
 
   if (
     select pg_catalog.count(*) <> pg_catalog.count(distinct item.source_key)
-    from jsonb_to_recordset(p_entries) as item(name text, source_key text, value numeric)
+    from jsonb_to_recordset(p_entries) as item(name text, holder text, source_key text, value numeric)
   ) then
     raise exception 'Duplicate instruments in Zerodha holdings.';
   end if;
@@ -267,6 +340,7 @@ begin
   insert into public.portfolio_entries (
     household_id,
     name,
+    holder,
     category,
     entry_type,
     value,
@@ -277,16 +351,18 @@ begin
   select
     p_household_id,
     item.name,
+    item.holder,
     'Stocks',
     'asset',
     item.value,
     'zerodha',
     p_user_id,
     item.source_key
-  from jsonb_to_recordset(p_entries) as item(name text, source_key text, value numeric)
+  from jsonb_to_recordset(p_entries) as item(name text, holder text, source_key text, value numeric)
   on conflict (household_id, source_kind, source_owner_id, source_key)
   do update set
     name = excluded.name,
+    holder = excluded.holder,
     value = excluded.value;
 
   get diagnostics synced_count = row_count;

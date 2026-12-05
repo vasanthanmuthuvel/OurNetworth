@@ -2,6 +2,8 @@
 
 OurNetWorth is a static web app with Supabase email/password authentication and a shared household portfolio. Portfolio rows are stored in Supabase and protected by PostgreSQL row-level security (RLS). Members can use separate accounts on different devices.
 
+The portfolio table supports sorting by each column and filtering by category; search, category, and asset/liability views can be combined.
+
 ## Set up Supabase
 
 1. Create a Supabase project and keep its database password private.
@@ -14,6 +16,8 @@ OurNetWorth is a static web app with Supabase email/password authentication and 
 8. In **SQL Editor**, open [`supabase/bootstrap-household.example.sql`](./supabase/bootstrap-household.example.sql), replace the two email placeholders in the editor with your account emails, and run it once. Do not save real addresses in the repository. This creates a household with exactly those two members.
 9. After both accounts can sign in, disable new user sign-ups in Supabase Auth settings. Existing users can still sign in. The database RLS policies remain the protection for portfolio data.
 
+For an existing project, rerun the latest [`supabase/schema.sql`](./supabase/schema.sql) to add or update the NPS category, asset-holder, and Gold weight/purity fields. Existing rows without a recorded holder are set to **Unassigned**, rather than guessing from the importing account. The next Zerodha sync uses the email returned by the connected Zerodha profile. New CAS imports use one clearly labeled email found in the statement, never the importing account; if the email is missing or ambiguous, enter the statement email in the review. Old CAS rows cannot be re-read from the database, so edit their holder or reimport the statement. Redeploy the updated `kite-sync` Edge Function and sync stocks again.
+
 ## Deploying
 
 The app can be deployed as a static site, including GitHub Pages. The app code and Supabase anon key are visible to visitors by design; authentication and RLS—not a hidden frontend URL or private GitHub repository—protect portfolio data. Anyone who is not in the household gets no access to the rows. Do not store portfolio values, exports, passwords, database passwords, or service-role keys in GitHub.
@@ -24,7 +28,13 @@ Add your deployed app URL to Supabase Redirect URLs before using email confirmat
 
 Before switching from the device-only version, export its entries to CSV using **Export as CSV**. After both accounts are linked to the household, choose **Import CSV** in the shared app. Import adds a copy; it does not replace existing entries. The old version started with illustrative sample values, so review the CSV before importing it.
 
+For mutual fund statements, **Import** also accepts searchable CAS PDF files (up to 20 MB and 200 pages). PDF.js is loaded on demand from jsDelivr; the PDF is parsed in your browser and its contents are not uploaded. Password-protected PDFs prompt for their password locally. The app suggests candidate scheme names and values, but CAS layouts vary: review and correct the preview before importing. PAN/folio details and scheme change/load notices are ignored as candidate values. It uses a unique email found in the PDF as the holder; if no unambiguous email is found, enter the holder email from the statement rather than the email used to sign into OurNetWorth. Fund names must be 1–60 characters and holder emails 1–254 characters to match the database constraints. Scanned/image-only PDFs are not supported. You can add or edit rows, select or deselect all candidates, and only selected rows are saved as Mutual Funds assets in the shared household. In the portfolio table, select visible Mutual Funds entries and delete them together after confirmation.
+
 Entries are periodically refreshed from the server and reloaded when the app regains focus. Use **Export as CSV** for a separate backup. Supabase stores the shared data; as with any hosted database, its project administrators/provider are within the hosting trust boundary.
+
+For NPS, add an asset with category **NPS** and enter the current account value shown in your CRA/NPS statement or NPS app. Use separate entries for Tier I and Tier II, if you have both; record the current corpus value rather than the total contributions.
+
+For Gold assets, enter the weight in grams and choose 24K, 22K, or 18K. The app fetches the indicative Chennai rate for each purity from [Goodreturns](https://www.goodreturns.in/gold-rates/chennai.html) in the browser, calculates the value from the selected purity's per-gram rate, and saves the grams and karat with the value. Rates are indicative and exclude GST, making charges, and jeweller-specific premiums or deductions; saved valuations are snapshots and are not refreshed automatically. Use **Refresh rate** while adding or editing a Gold entry to update the estimate. The quote request sends no portfolio data.
 
 ## Optional: connect Zerodha holdings (read-only)
 
@@ -36,7 +46,13 @@ The API secret and access token are used only by Supabase Edge Functions and sto
 2. Create a Kite Connect developer app in the [Kite developer portal](https://developers.kite.trade/). Set its redirect URL to `https://YOUR_PROJECT_REF.supabase.co/functions/v1/kite-auth-callback` (use your actual Supabase project reference).
 3. Install the Supabase CLI on macOS with `brew install supabase/tap/supabase`. In Terminal, from this project folder, run `supabase login`, then `supabase link --project-ref YOUR_PROJECT_REF`.
 4. In the Supabase dashboard, open **Edge Functions → Secrets**. Add `KITE_API_KEY`, `KITE_API_SECRET`, and `APP_URL` (for local testing, `http://localhost:8000`). Never share or commit the secret.
-5. In Terminal from this project folder, deploy `kite-auth-start`, `kite-auth-callback`, `kite-status`, and `kite-sync` using `supabase functions deploy FUNCTION_NAME`. The callback is configured for a public OAuth redirect; all other functions verify the signed-in Supabase user.
+5. In Terminal from this project folder, deploy `kite-auth-start`, `kite-auth-callback`, `kite-status`, and `kite-sync` using `supabase functions deploy FUNCTION_NAME`. The callback is configured for a public OAuth redirect; all other functions verify the signed-in Supabase user. Redeploy `kite-sync` after updating it to set the stock holder from the connected account.
 6. Open `http://localhost:8000`, sign in to a household account, choose **Connect Zerodha**, and complete login on Zerodha's own page. Then click **Sync stocks**. Each household member can connect their own Zerodha account.
+
+For an existing database set up before the Edge Functions could read household membership, apply this one-time fix in SQL Editor instead of rerunning the entire schema:
+
+```sql
+grant select on public.household_members to service_role;
+```
 
 Add your deployed app URL to the Supabase `APP_URL` secret and to Authentication's Redirect URLs before connecting from GitHub Pages. Redeploy after changing Edge Function secrets if the dashboard asks you to. See [Kite Connect's official login flow](https://kite.trade/docs/connect/v3/user/) and [holdings API](https://kite.trade/docs/connect/v3/portfolio/).

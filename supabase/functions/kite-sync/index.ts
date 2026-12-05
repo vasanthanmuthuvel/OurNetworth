@@ -10,6 +10,10 @@ interface KiteHolding {
   close_price?: number;
 }
 
+interface KiteProfile {
+  email?: string;
+}
+
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
@@ -30,11 +34,28 @@ Deno.serve(async (request) => {
     if (connectionError) throw new Error(`Could not read the private Zerodha connection: ${connectionError.message}`);
     if (!connection) return jsonResponse({ code: "KITE_NOT_CONNECTED", error: "Connect your Zerodha account first." }, 409);
 
+    const headers = {
+      "X-Kite-Version": "3",
+      Authorization: `token ${Deno.env.get("KITE_API_KEY")}:${connection.access_token}`,
+    };
+    const profileResponse = await fetch("https://api.kite.trade/user/profile", { headers });
+    const profileResult: { status?: string; data?: KiteProfile } = await profileResponse.json();
+    const holder = profileResult.data?.email?.trim();
+    if (!profileResponse.ok || profileResult.status !== "success" || !holder || holder.length > 254) {
+      console.error("Could not retrieve the connected Zerodha account email.", { status: profileResponse.status });
+      if (profileResponse.status === 401 || profileResponse.status === 403) {
+        return jsonResponse({
+          code: "KITE_REAUTH_REQUIRED",
+          error: "Zerodha could not provide the connected account email. Reconnect your account and try again.",
+        }, 401);
+      }
+      return jsonResponse({
+        error: "Could not read the connected Zerodha email. Try syncing again or reconnect your account.",
+      }, 502);
+    }
+
     const response = await fetch("https://api.kite.trade/portfolio/holdings", {
-      headers: {
-        "X-Kite-Version": "3",
-        Authorization: `token ${Deno.env.get("KITE_API_KEY")}:${connection.access_token}`,
-      },
+      headers,
     });
     const result = await response.json();
     if (!response.ok || result?.status !== "success" || !Array.isArray(result?.data)) {
@@ -62,6 +83,7 @@ Deno.serve(async (request) => {
       }
       return [{
         name: `Zerodha · ${symbol} (${exchange})`,
+        holder,
         source_key: `${exchange}-${token}`,
         value: Math.round(quantity * price * 100) / 100,
       }];

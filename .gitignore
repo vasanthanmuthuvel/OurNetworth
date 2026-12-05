@@ -3,3 +3,4 @@
 .env.*
 !.env.example
 our-net-worth-portfolio.csv
+supabase/.temp/

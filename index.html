@@ -3,13 +3,13 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f4f6f8">
+    <meta name="theme-color" content="#111316">
     <meta name="description" content="A private, simple dashboard for tracking your net worth.">
     <title>OurNetWorth — Your financial picture, clearly.</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=mf-insights-1">
+    <link rel="stylesheet" href="styles.css?v=dark-dashboard-2">
   </head>
   <body>
     <main class="auth-gate" id="auth-gate">
@@ -197,6 +197,28 @@
             <div class="mf-insights-content" id="mf-insights-content" aria-live="polite"></div>
           </section>
 
+          <section class="panel goal-planner-panel" aria-labelledby="goal-planner-title">
+            <div class="goal-planner-header">
+              <div>
+                <span class="mf-insight-kicker">PRIVATE FINANCIAL TOOL</span>
+                <h2 id="goal-planner-title">MF goal planner</h2>
+                <p>Estimate how long it may take your current MF corpus to reach a target.</p>
+              </div>
+              <span class="goal-current-value">Current MF value <strong id="goal-current-value">—</strong></span>
+            </div>
+            <form class="goal-planner-form" id="goal-planner-form">
+              <label class="goal-field">Target MF value (INR)
+                <input id="goal-target-value" type="number" min="1" step="1" placeholder="e.g. 20000000" required>
+              </label>
+              <label class="goal-field">Monthly SIP amount (INR)
+                <input id="goal-monthly-amount" type="number" min="0" step="1000" value="0" required>
+              </label>
+              <button class="button button-primary" type="submit">Estimate timeline</button>
+            </form>
+            <p class="goal-planner-result" id="goal-planner-result" role="status">Enter a target and monthly SIP amount to get a private estimate.</p>
+            <p class="goal-planner-note">Calculated in your browser using an assumed 8% annual return. Estimates are not guaranteed and are not financial advice.</p>
+          </section>
+
           <section class="panel holdings-panel" id="holdings-section">
             <div class="holdings-header">
               <div><h2 id="holdings-title">Your portfolio</h2><p id="holdings-description">Everything you own and owe, all in one place.</p></div>
@@ -335,6 +357,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="config.js"></script>
-    <script src="app.js?v=mf-insights-7"></script>
+    <script src="app.js?v=dark-dashboard-2"></script>
   </body>
 </html>

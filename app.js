@@ -209,7 +209,7 @@ function renderAllocation(totalAssets) {
     segments.push(`${color} ${stop}% ${end}%`);
     stop = end;
   });
-  chart.style.background = segments.length ? `conic-gradient(${segments.join(", ")})` : "#edf1ee";
+  chart.style.background = segments.length ? `conic-gradient(${segments.join(", ")})` : "#343a43";
   chart.setAttribute("aria-label", totalAssets ? `Asset allocation across ${categories.length} categories` : "No assets to display");
 
   const legend = document.querySelector("#allocation-legend");
@@ -219,7 +219,13 @@ function renderAllocation(totalAssets) {
   }
   legend.innerHTML = categories.slice(0, 6).map(([category, value]) => {
     const color = categoryConfig[category]?.color || categoryConfig.Other.color;
-    return `<div class="legend-item"><span class="legend-swatch" style="background:${color}"></span><span class="legend-label">${escapeHtml(category)}</span><span class="legend-value">${Math.round((value / totalAssets) * 100)}%</span></div>`;
+    const share = totalAssets ? (value / totalAssets) * 100 : 0;
+    return `<div class="legend-item">
+      <span class="legend-swatch" style="background:${color}"></span>
+      <span class="legend-label">${escapeHtml(category)}</span>
+      <span class="legend-value">${Math.round(share)}%</span>
+      <span class="legend-bar-track" aria-hidden="true"><span class="legend-bar-fill" style="width:${share}%;background:${color}"></span></span>
+    </div>`;
   }).join("");
 }
 
@@ -450,7 +456,7 @@ function renderMutualFundInsights() {
   panel.hidden = fundEntries.length === 0;
   if (!fundEntries.length) return;
 
-  const portfolioValue = fundEntries.reduce((total, entry) => total + (Number.isFinite(entry.value) ? entry.value : 0), 0);
+  const portfolioValue = getCurrentMFValue();
   const transactions = getRecordedMFTransactions(fundEntries);
   const firstTransaction = transactions[0];
   const recentCutoff = new Date();
@@ -524,11 +530,23 @@ function renderMutualFundInsights() {
     <p class="mf-insight-disclaimer">Private calculation in your browser. The journey and contribution milestones use dated SIP/ISIP rows in your CAS history; missing transactions can make totals and monthly averages incomplete. Forecasts are estimates, not financial advice or guaranteed returns, and assume 8% annual growth with the average monthly SIP/ISIP amount recorded over the last 12 months continuing. They do not account for fees, taxes, withdrawals, or other investments.</p>`;
 }
 
+function getCurrentMFValue() {
+  return entries
+    .filter((entry) => entry.type === "asset" && entry.category === "Mutual Funds")
+    .reduce((total, entry) => total + (Number.isFinite(entry.value) ? entry.value : 0), 0);
+}
+
+function renderGoalPlanner() {
+  const value = getCurrentMFValue();
+  document.querySelector("#goal-current-value").textContent = hiddenBalances ? "••••••••" : formatMoney(value);
+}
+
 function render() {
   updateSummary();
   updateCategoryFilterOptions();
   renderTable();
   renderMutualFundInsights();
+  renderGoalPlanner();
 }
 
 function updateCategoryOptions(selectedCategory = "") {
@@ -1907,6 +1925,34 @@ document.querySelector("#balance-toggle").addEventListener("click", (event) => {
   button.setAttribute("aria-label", hiddenBalances ? "Show balances" : "Hide balances");
   button.title = hiddenBalances ? "Show balances" : "Hide balances";
   render();
+});
+
+document.querySelector("#goal-planner-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const targetValue = Number(document.querySelector("#goal-target-value").value);
+  const monthlyContribution = Number(document.querySelector("#goal-monthly-amount").value);
+  const currentValue = getCurrentMFValue();
+  const result = document.querySelector("#goal-planner-result");
+
+  if (!Number.isFinite(targetValue) || targetValue <= 0 ||
+    !Number.isFinite(monthlyContribution) || monthlyContribution < 0) {
+    result.textContent = "Enter a positive target and a non-negative monthly SIP amount.";
+    return;
+  }
+
+  const months = estimateMFMonthsToTarget(currentValue, monthlyContribution, targetValue, 0.08);
+  if (months === 0) {
+    result.textContent = "Your current MF portfolio value already meets this goal.";
+  } else if (months == null) {
+    result.textContent = currentValue <= 0 && monthlyContribution <= 0
+      ? "Enter a positive monthly SIP amount to estimate this goal."
+      : "This target is not reached within 40 years at this pace. Increase the monthly SIP or choose a smaller target.";
+  } else {
+    const estimatedDate = new Date();
+    estimatedDate.setDate(1);
+    estimatedDate.setMonth(estimatedDate.getMonth() + months);
+    result.textContent = `Estimated in ${months} months, around ${formatMFInsightDate(new Date(Date.UTC(estimatedDate.getFullYear(), estimatedDate.getMonth(), 1)))} at an assumed 8% annual return.`;
+  }
 });
 
 document.querySelector("#privacy-info").addEventListener("click", () => {

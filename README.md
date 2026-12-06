@@ -37,6 +37,8 @@ For mutual fund statements, **Import** also accepts searchable CAS PDF files (up
 
 The dashboard's Mutual Fund Journey panel calculates insights locally in your browser. It shows the earliest dated SIP/ISIP transaction and current MF value milestones (₹10 lakh, ₹20 lakh, and so on). The app does not store historical portfolio valuations, so it cannot report exact dates when those value levels were first crossed. Its illustrative portfolio forecast assumes 8% annual growth and continued monthly contributions equal to the average SIP/ISIP amount recorded over the last 12 months. These estimates are not financial advice or guaranteed returns; incomplete CAS history, fees, taxes, and withdrawals are not modeled. Insight amounts follow the balance-visibility toggle. Forecast targets above today's value are future estimates, not current holdings.
 
+The dashboard uses a dark theme and shows current asset allocation as a donut chart with category bars; it does not imply historical performance data. The MF goal planner estimates time to a target using your current MF value, entered monthly SIP, and an assumed 8% annual return. This estimate runs locally, is limited to 40 years, and is not guaranteed.
+
 Entries are periodically refreshed from the server and reloaded when the app regains focus. Use **Export as CSV** for a separate backup. Supabase stores the shared data; as with any hosted database, its project administrators/provider are within the hosting trust boundary.
 
 For NPS, add an asset with category **NPS** and enter the current account value shown in your CRA/NPS statement or NPS app. Use separate entries for Tier I and Tier II, if you have both; record the current corpus value rather than the total contributions.

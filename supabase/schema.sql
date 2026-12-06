@@ -22,6 +22,7 @@ create table if not exists public.portfolio_entries (
   value numeric(16, 2) not null check (value > 0),
   quantity_grams numeric(12, 3),
   gold_purity_karat smallint,
+  cas_transactions jsonb not null default '[]'::jsonb,
   source_kind text not null default 'manual' check (source_kind in ('manual', 'zerodha')),
   source_owner_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   source_key text not null default gen_random_uuid()::text,
@@ -46,6 +47,17 @@ create table if not exists public.portfolio_entries (
       and quantity_grams > 0
       and gold_purity_karat in (18, 22, 24)
     )
+  ),
+  constraint portfolio_entries_cas_transactions_check check (
+    case
+      when jsonb_typeof(cas_transactions) = 'array' then
+        jsonb_array_length(cas_transactions) <= 1000
+        and (
+          jsonb_array_length(cas_transactions) = 0
+          or (category = 'Mutual Funds' and entry_type = 'asset')
+        )
+      else false
+    end
   )
 );
 
@@ -73,6 +85,8 @@ alter table public.portfolio_entries
   add column if not exists quantity_grams numeric(12, 3);
 alter table public.portfolio_entries
   add column if not exists gold_purity_karat smallint;
+alter table public.portfolio_entries
+  add column if not exists cas_transactions jsonb not null default '[]'::jsonb;
 alter table public.portfolio_entries
   drop constraint if exists portfolio_entries_holder_check;
 
@@ -134,6 +148,30 @@ begin
           and quantity_grams > 0
           and gold_purity_karat in (18, 22, 24)
         )
+      );
+  end if;
+end;
+$$;
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_catalog.pg_constraint
+    where conname = 'portfolio_entries_cas_transactions_check'
+      and conrelid = 'public.portfolio_entries'::regclass
+  ) then
+    alter table public.portfolio_entries
+      add constraint portfolio_entries_cas_transactions_check check (
+        case
+          when jsonb_typeof(cas_transactions) = 'array' then
+            jsonb_array_length(cas_transactions) <= 1000
+            and (
+              jsonb_array_length(cas_transactions) = 0
+              or (category = 'Mutual Funds' and entry_type = 'asset')
+            )
+          else false
+        end
       );
   end if;
 end;

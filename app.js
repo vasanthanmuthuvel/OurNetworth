@@ -1,4 +1,4 @@
-const ENTRY_COLUMNS = "id, name, holder, category, entry_type, value, quantity_grams, gold_purity_karat, updated_at, source_kind, source_owner_id";
+const ENTRY_COLUMNS = "id, name, holder, category, entry_type, value, quantity_grams, gold_purity_karat, cas_transactions, updated_at, source_kind, source_owner_id";
 const REFRESH_INTERVAL_MS = 30_000;
 const GOLD_PRICE_URL = "https://www.goodreturns.in/gold-rates/chennai.html";
 
@@ -112,6 +112,7 @@ function entryFromRow(row) {
     value: Number(row.value),
     quantityGrams: row.quantity_grams == null ? null : Number(row.quantity_grams),
     goldPurityKarat: row.gold_purity_karat == null ? null : Number(row.gold_purity_karat),
+    casTransactions: Array.isArray(row.cas_transactions) ? row.cas_transactions : [],
     updated: row.updated_at ? dateFormatter.format(new Date(row.updated_at)) : "Not updated",
     updatedTimestamp: row.updated_at ? new Date(row.updated_at).getTime() : 0,
     sourceKind: row.source_kind || "manual",
@@ -304,9 +305,19 @@ function renderTable() {
     const category = categoryConfig[entry.category] || categoryConfig.Other;
     const categoryIndex = Object.keys(categoryConfig).indexOf(entry.category);
     const iconClass = `color-${Math.max(0, categoryIndex) % 7}`;
+    const transactions = entry.category === "Mutual Funds" && Array.isArray(entry.casTransactions)
+      ? entry.casTransactions
+      : [];
+    const hasTransactions = transactions.length > 0;
+    const transactionsExpanded = hasTransactions && expandedMutualFundIds.has(entry.id);
+    const transactionTotal = transactions.reduce((sum, transaction) =>
+      sum + (Number.isFinite(transaction.amount) ? transaction.amount : 0), 0);
     const goldDetail = entry.category === "Gold" && entry.quantityGrams != null && entry.goldPurityKarat != null
       ? `<small class="holding-detail">${Number(entry.quantityGrams).toLocaleString("en-IN", { maximumFractionDigits: 3 })} g · ${entry.goldPurityKarat}K</small>`
       : "";
+    const entryName = hasTransactions
+      ? `<button class="holding-expand-button" type="button" data-toggle-transactions="${escapeHtml(entry.id)}" aria-expanded="${transactionsExpanded}"><span>${escapeHtml(entry.name)}</span><small>${transactions.length} SIP/ISIP transaction${transactions.length === 1 ? "" : "s"}</small></button>`
+      : `<span>${escapeHtml(entry.name)}</span>`;
     const selectionControl = entry.category === "Mutual Funds" && entry.sourceKind !== "zerodha"
       ? `<label class="mutual-fund-row-select"><input type="checkbox" data-select-mutual-fund="${escapeHtml(entry.id)}" aria-label="Select ${escapeHtml(entry.name)} for bulk deletion"${selectedMutualFundIds.has(entry.id) ? " checked" : ""}${mutualFundDeleteInProgress ? " disabled" : ""}></label>`
       : "";
@@ -317,8 +328,8 @@ function renderTable() {
         <button class="row-action" type="button" data-edit="${escapeHtml(entry.id)}" aria-label="Edit ${escapeHtml(entry.name)}" title="Edit entry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.5-.9L19 8.6a2.1 2.1 0 0 0-3-3L5.5 16.1 4 20Z"/></svg></button>
         <button class="row-action delete" type="button" data-delete="${escapeHtml(entry.id)}" aria-label="Delete ${escapeHtml(entry.name)}" title="Delete entry"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15m-13.5 0 .8 13h10.4L18 7M9 7V4h6v3m-5 4v5m4-5v5"/></svg></button>
       </span>`;
-    return `<tr>
-      <td><span class="holding-name"><span class="holding-icon ${iconClass}" aria-hidden="true">${escapeHtml(category.icon)}</span><span class="holding-name-content"><span>${escapeHtml(entry.name)}</span>${goldDetail}</span></span></td>
+    const entryRow = `<tr>
+      <td><span class="holding-name"><span class="holding-icon ${iconClass}" aria-hidden="true">${escapeHtml(category.icon)}</span><span class="holding-name-content">${entryName}${goldDetail}</span></span></td>
       <td class="holder-cell">${escapeHtml(entry.holder)}</td>
       <td class="category-cell">${escapeHtml(entry.category)}</td>
       <td><span class="type-badge ${entry.type}">${entry.type === "asset" ? "Asset" : "Liability"}</span></td>
@@ -326,6 +337,24 @@ function renderTable() {
       <td class="amount-cell ${entry.type === "liability" ? "liability-amount" : ""}">${hiddenBalances ? "••••••••" : formatMoney(entry.value)}</td>
       <td>${rowActions}</td>
     </tr>`;
+    if (!transactionsExpanded) return entryRow;
+
+    const transactionRows = transactions.map((transaction) => `<tr>
+      <td>${escapeHtml(transaction.date)}</td>
+      <td>${escapeHtml(transaction.type)}</td>
+      <td class="transaction-amount">${hiddenBalances ? "••••••" : goldCurrencyFormatter.format(transaction.amount)}</td>
+      <td>${hiddenBalances ? "••••" : transaction.units == null ? "—" : Number(transaction.units).toLocaleString("en-IN", { maximumFractionDigits: 4 })}</td>
+      <td>${hiddenBalances ? "••••" : transaction.nav == null ? "—" : goldCurrencyFormatter.format(transaction.nav)}</td>
+    </tr>`).join("");
+    const totalText = transactions.some((transaction) => Number.isFinite(transaction.amount))
+      ? hiddenBalances ? "••••••" : goldCurrencyFormatter.format(transactionTotal)
+      : "Not available";
+    return `${entryRow}<tr class="mutual-fund-transactions-row"><td colspan="7">
+      <section class="mutual-fund-transactions" id="transactions-${escapeHtml(entry.id)}" aria-label="SIP transactions for ${escapeHtml(entry.name)}">
+        <div class="mutual-fund-transactions-heading"><strong>SIP/ISIP transactions</strong><span>${transactions.length} transaction${transactions.length === 1 ? "" : "s"} · total invested ${totalText}</span></div>
+        <div class="mutual-fund-transactions-scroll"><table><thead><tr><th>Date</th><th>Transaction</th><th>Amount</th><th>Units</th><th>NAV</th></tr></thead><tbody>${transactionRows}</tbody></table></div>
+      </section>
+    </td></tr>`;
   }).join("");
 
   const empty = visible.length === 0;
@@ -801,10 +830,26 @@ function parseCsv(text) {
   return rows;
 }
 
+function isValidCasTransactions(transactions) {
+  return Array.isArray(transactions) &&
+    transactions.length <= MAX_CAS_TRANSACTIONS &&
+    transactions.every((transaction) =>
+      transaction &&
+      typeof transaction.date === "string" &&
+      transaction.date.length <= 40 &&
+      ["SIP", "ISIP"].includes(transaction.type) &&
+      Number.isFinite(transaction.amount) &&
+      transaction.amount > 0 &&
+      (transaction.units == null || (Number.isFinite(transaction.units) && transaction.units > 0)) &&
+      (transaction.nav == null || (Number.isFinite(transaction.nav) && transaction.nav > 0)));
+}
+
 const PDFJS_VERSION = "6.5.438";
 const MAX_CAS_PDF_SIZE = 20 * 1024 * 1024;
 const MAX_CAS_PDF_PAGES = 200;
+const MAX_CAS_TRANSACTIONS = 1000;
 let casReviewCandidates = [];
+const expandedMutualFundIds = new Set();
 
 function pdfNumbers(items) {
   return items.flatMap((item) => {
@@ -818,6 +863,14 @@ function pdfNumbers(items) {
 
 function cleanCasName(text) {
   return text
+    .replace(/^\s*(?:[A-Z]\s+[A-Z]{1,3}|(?=[A-Z0-9]{6,}-)[A-Z0-9]*\d[A-Z0-9]*)-\s*/i, "")
+    .replace(/\s*#\s*(?:reinvest(?:ment)?|payout)\b.*$/i, "")
+    .replace(/\s*-\s*(?:reinvest(?:ment)?|payout|direct|regular)\s*(?:plan)?\b.*$/i, "")
+    .replace(/\s*\(\s*non[\s-]*demat\s*\).*$/i, "")
+    .replace(/\s*\(\s*advisor\s*:.*$/i, "")
+    .replace(/\s+registrar\s*:.*$/i, "")
+    .replace(/\s+F\.?\s*No\.?.*$/i, "")
+    .replace(/\bISIN\s*:?\s*[A-Z0-9]+\b/gi, " ")
     .replace(/[₹$]?\s*-?\d[\d,]*(?:\.\d+)?\s*%?/g, " ")
     .replace(/\b(?:folio(?:\s*(?:no|number))?|units?|nav|market value|current value|cost value|invested value|purchase value|inr|rs\.?)\b/gi, " ")
     .replace(/\s+/g, " ")
@@ -847,7 +900,7 @@ function extractCasHolderEmail(lines) {
 }
 
 function isCasNonHoldingLine(text) {
-  const metadataLine = /\b(?:pan|permanent account number|folio(?:\s*(?:no|number))?|isin|statement date|transaction|opening balance|closing balance|grand total|total units|nav date|scheme name|fund house)\b/i.test(text);
+  const metadataLine = /\b(?:pan|permanent account number|folio(?:\s*(?:no|number))?|isin|statement date|transaction|lateral\s+shift|switch(?:ed)?\s+(?:in|out)|transfer(?:red)?\s+(?:in|out|from|to)|opening balance|closing balance|grand total|total units|nav date|scheme name|fund house)\b/i.test(text);
   const noticeLine = /\b(?:effective\s+from|has\s+been\s+changed|changed\s+to|entry\s+load|exit\s+load|scheme\s+re[\s-]?opens?|re[\s-]?opens?|after\s+years|conversion\s+to|open[\s-]?ended\s+scheme|if\s+redeemed|redeemed\s*\/\s*switched)\b/i.test(text) ||
     /\bw\s*\.?\s*e\s*\.?\s*f\s*\.?/i.test(text);
   return metadataLine || noticeLine;
@@ -855,10 +908,13 @@ function isCasNonHoldingLine(text) {
 
 function isCasSchemeLine(text) {
   const normalized = text.toLocaleLowerCase();
-  if (isCasNonHoldingLine(text) || /\b(?:market value|current value|cost value|invested value)\b/.test(normalized)) {
+  const isSchemeWithIsin = /\bisin\s*:?\s*[a-z0-9]+\b/i.test(text) &&
+    /\b(?:navi|quant|fund|scheme|mutual|equity|debt|liquid|growth|dividend|direct|regular|index|hybrid|elss|small cap|large cap|mid cap|flexi|multi cap|balanced|overnight|arbitrage|fof)\b/i.test(text);
+  if ((isCasNonHoldingLine(text) && !isSchemeWithIsin) ||
+    /\b(?:market value|current value|cost value|invested value)\b/.test(normalized)) {
     return false;
   }
-  return /\b(?:navi|quant|fund|scheme|mutual|equity|debt|liquid|growth|dividend|direct|regular|index|hybrid|elss|small cap|large cap|mid cap|flexi|multi cap|balanced|overnight|arbitrage|fof)\b/i.test(text);
+  return /\b(?:navi|quant|fund|scheme|mutual|equity|debt|liquid|growth|dividend|direct|regular|index|hybrid|elss|small cap|large cap|mid[\s-]?cap|flexi|multi cap|balanced|overnight|arbitrage|fof)\b/i.test(text);
 }
 
 function makePdfLines(textContent) {
@@ -873,20 +929,190 @@ function makePdfLines(textContent) {
   const lines = [];
   for (const item of items) {
     const current = lines.at(-1);
-    if (current && Math.abs(current.y - item.y) <= 2.5) current.items.push(item);
+    if (current && Math.abs(current.y - item.y) <= 5.5) current.items.push(item);
     else lines.push({ y: item.y, items: [item] });
   }
   return lines.map((line) => ({
     y: line.y,
-    items: line.items,
+    items: line.items.sort((left, right) => left.x - right.x),
     text: line.items.map((item) => item.text).join(" "),
   }));
+}
+
+const CAS_DATE_PATTERN = /\b(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-/\s](?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[-/\s]\d{2,4}|(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[-\s]+\d{1,2},?[-\s]+\d{2,4})\b/i;
+const CAS_SIP_PATTERN = /\b(?:I\s*S\s*I\s*P|S\s*I\s*P|SYSTEMATIC\s+(?:INVESTMENT|PURCHASE)|PURCHASE\s+(?:SYSTEMATIC(?:\s+INVESTMENT)?|I\s*S\s*I\s*P|S\s*I\s*P))\b/i;
+
+function parseCasSipTransaction(line) {
+  const dateMatch = line.text.match(CAS_DATE_PATTERN);
+  if (!dateMatch || !CAS_SIP_PATTERN.test(line.text) ||
+    /\b(?:registration|registered|cancelled|cancellation|mandate|rejection|rejected)\b/i.test(line.text)) {
+    return null;
+  }
+  const transactionText = line.text
+    .replace(dateMatch[0], " ")
+    .replace(/\(?\s*\d+\s*\/\s*\d+\s*\)?/g, " ");
+  const values = [...transactionText.matchAll(/-?\d[\d,]*(?:\.\d+)?\s*%?/g)]
+    .filter((match) => !match[0].includes("%"))
+    .map((match) => Number(match[0].replaceAll(",", "").trim()))
+    .filter((value) => Number.isFinite(value) && value > 0);
+  if (!values.length) return null;
+  return {
+    date: dateMatch[0],
+    type: /\bI\s*S\s*I\s*P\b/i.test(line.text) ? "ISIP" : "SIP",
+    amount: values[0],
+    units: values[1] ?? null,
+    nav: values[2] ?? null,
+  };
+}
+
+function parseCasSectionTransactions(lines) {
+  const transactions = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    let bestMatch = parseCasSipTransaction(lines[index]);
+    let bestCount = bestMatch ? 1 : 0;
+    let bestScore = bestMatch
+      ? 1 + Number(bestMatch.units != null) + Number(bestMatch.nav != null)
+      : 0;
+    for (let count = 2; count <= 8 && index + count <= lines.length; count += 1) {
+      const group = lines.slice(index, index + count);
+      const samePage = group.every((line) => line.pageNumber === group[0].pageNumber);
+      const closeBaselines = group.every((line) => Math.abs(line.y - group[0].y) <= 9);
+      if (!samePage || !closeBaselines) break;
+
+      const items = group.flatMap((line) => line.items || [])
+        .sort((left, right) => left.x - right.x);
+      const text = items.length
+        ? items.map((item) => item.text).join(" ")
+        : group.map((line) => line.text).join(" ");
+      const combinedMatch = parseCasSipTransaction({ text });
+      const score = combinedMatch
+        ? 1 + Number(combinedMatch.units != null) + Number(combinedMatch.nav != null)
+        : 0;
+      if (score > bestScore) {
+        bestMatch = combinedMatch;
+        bestCount = count;
+        bestScore = score;
+      }
+    }
+    if (bestMatch) {
+      transactions.push(bestMatch);
+      index += bestCount - 1;
+    }
+  }
+  return transactions;
+}
+
+function findCasCandidateForText(text, candidates) {
+  const normalize = (value) => cleanCasName(value).toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const normalizedLine = normalize(text);
+  const ignoredTokens = new Set([
+    "and", "fund", "funds", "mutual", "of", "scheme",
+  ]);
+  const lineTokens = new Set(normalizedLine.split(/\s+/).filter((token) => token.length > 2 && !ignoredTokens.has(token)));
+  let bestCandidate = null;
+  let bestScore = 0;
+  for (const candidate of candidates) {
+    const candidateName = normalize(candidate.name);
+    if (candidateName && normalizedLine.includes(candidateName)) return candidate;
+    const tokens = normalize(candidate.name).split(/\s+/)
+      .filter((token) => token.length > 2 && !ignoredTokens.has(token));
+    if (tokens.length < 2) continue;
+    const matched = tokens.filter((token) => lineTokens.has(token)).length;
+    const score = matched / tokens.length;
+    if (matched >= 2 && score >= 0.65 && score > bestScore) {
+      bestCandidate = candidate;
+      bestScore = score;
+    }
+  }
+  return bestCandidate;
+}
+
+function attachCasClosingUnitBalances(lines, candidates) {
+  let activeCandidate = null;
+  let pendingBalanceCandidate = null;
+  let activePage = null;
+  let matchedBalances = 0;
+  for (const line of lines) {
+    if (line.pageNumber != null && line.pageNumber !== activePage) {
+      activePage = line.pageNumber;
+      activeCandidate = null;
+      pendingBalanceCandidate = null;
+    }
+
+    const matchedCandidate = findCasCandidateForText(line.text, candidates);
+    if (matchedCandidate) {
+      activeCandidate = matchedCandidate;
+      pendingBalanceCandidate = null;
+    } else if (isCasSchemeLine(line.text) && !isCasNonHoldingLine(line.text)) {
+      activeCandidate = null;
+      pendingBalanceCandidate = null;
+    }
+
+    const balanceMatch = line.text.match(/\bclosing\s+unit\s+balance\b\s*:?\s*(-?\d[\d,]*(?:\.\d+)?)/i);
+    if (balanceMatch) {
+      const target = matchedCandidate || activeCandidate;
+      if (!target) continue;
+      target.closingUnitBalance = Number(balanceMatch[1].replaceAll(",", ""));
+      pendingBalanceCandidate = null;
+      matchedBalances += 1;
+      continue;
+    }
+
+    if (/\bclosing\s+unit\s+balance\b/i.test(line.text)) {
+      pendingBalanceCandidate = matchedCandidate || activeCandidate;
+      continue;
+    }
+
+    if (pendingBalanceCandidate) {
+      const valueMatch = line.text.match(/^\s*[:=]?\s*(-?\d[\d,]*(?:\.\d+)?)(?:\s*(?:units?)?)\s*$/i);
+      if (valueMatch) {
+        pendingBalanceCandidate.closingUnitBalance = Number(valueMatch[1].replaceAll(",", ""));
+        matchedBalances += 1;
+      }
+      pendingBalanceCandidate = null;
+    }
+  }
+  return matchedBalances;
+}
+
+function extractCasTransactions(lines, candidates) {
+  let activeCandidate = null;
+  let activePage = null;
+  for (const line of lines) {
+    if (line.pageNumber != null && line.pageNumber !== activePage) {
+      activePage = line.pageNumber;
+      activeCandidate = null;
+    }
+    const matchedCandidate = findCasCandidateForText(line.text, candidates);
+    const transaction = parseCasSipTransaction(line);
+    if (transaction) {
+      const candidate = matchedCandidate || activeCandidate;
+      if (!candidate || candidate.transactions.length >= MAX_CAS_TRANSACTIONS) continue;
+      const duplicate = candidate.transactions.some((existing) =>
+        existing.date === transaction.date &&
+        existing.type === transaction.type &&
+        existing.amount === transaction.amount &&
+        existing.units === transaction.units &&
+        existing.nav === transaction.nav);
+      if (!duplicate) candidate.transactions.push(transaction);
+      continue;
+    }
+    if (matchedCandidate) {
+      activeCandidate = matchedCandidate;
+    } else if (isCasSchemeLine(line.text) && !isCasNonHoldingLine(line.text)) {
+      activeCandidate = null;
+    }
+  }
 }
 
 function extractCasCandidates(lines) {
   const candidates = [];
   let pendingScheme = null;
   for (const line of lines) {
+    if (parseCasSipTransaction(line)) {
+      pendingScheme = null;
+      continue;
+    }
     if (isCasNonHoldingLine(line.text)) {
       pendingScheme = null;
       continue;
@@ -911,6 +1137,7 @@ function extractCasCandidates(lines) {
     candidates.push({
       name,
       value: String(value),
+      transactions: [],
       sourceLine: (sourceText === line.text ? line.text : `${sourceText} ${line.text}`)
         .replace(/\s+/g, " ")
         .slice(0, 240),
@@ -918,6 +1145,71 @@ function extractCasCandidates(lines) {
     });
   }
   return candidates;
+}
+
+function isCasStatementSectionHeading(text) {
+  const hasIsin = /\bisin\s*:?\s*[a-z0-9]+\b/i.test(text);
+  const hasSchemeCode = /^\s*(?:[A-Z]\s+[A-Z]{1,3}|(?=[A-Z0-9]{6,}-)[A-Z0-9]*\d[A-Z0-9]*)-/i.test(text);
+  const hasSchemeDescriptor = /\b(?:growth|idcw|dividend|direct\s+plan|regular\s+plan|small\s+cap|large\s+cap|mid[\s-]?cap|large\s+(?:and|&)\s+mid[\s-]?cap|flexi\s+cap|multi[\s-]?cap|liquid|credit\s+risk|contra|elss|hybrid|arbitrage|overnight|index|fof|focused|value|thematic|balanced(?:\s+advantage)?)\b/i.test(text);
+  return isCasSchemeLine(text) && (hasIsin || hasSchemeCode || hasSchemeDescriptor);
+}
+
+function casSchemeNameScore(text) {
+  const name = cleanCasName(text);
+  const recognizedFundHouse = /\b(?:nippon(?:\s+india)?|mirae\s+asset|parag\s+parikh|baroda\s+bnp\s+paribas|helios|invesco|aditya\s+birla|hdfc|icici\s+prudential|sbi|axis|kotak|dsp|uti|tata|quant|navi|motilal\s+oswal|edelweiss|bandhan|canara\s+robeco|franklin\s+templeton|union|lic|hsbc|boi|jm\s+financial)\b/i.test(name);
+  return Number(recognizedFundHouse) * 100 + Math.min(name.split(/\s+/).length, 20);
+}
+
+function extractCasStatementSections(lines) {
+  const candidates = [];
+  let activeSection = null;
+  let foundSections = false;
+
+  for (const line of lines) {
+    if (isCasStatementSectionHeading(line.text)) {
+      foundSections = true;
+      if (!activeSection) {
+        activeSection = { names: [], lines: [] };
+      }
+      activeSection.names.push(line.text);
+      activeSection.lines.push(line);
+      continue;
+    }
+    if (!activeSection) continue;
+
+    activeSection.lines.push(line);
+    const balanceMatch = line.text.match(/\bclosing\s+unit\s+balance\b\s*:?\s*(-?\d[\d,]*(?:\.\d+)?)/i);
+    if (!balanceMatch) continue;
+
+    const closingUnitBalance = Number(balanceMatch[1].replaceAll(",", ""));
+    if (closingUnitBalance > 0) {
+      const marketValueLine = [...activeSection.lines].reverse()
+        .find((sectionLine) => /\bmarket\s+value\b/i.test(sectionLine.text));
+      const marketValueText = marketValueLine
+        ? marketValueLine.text.slice(marketValueLine.text.toLocaleLowerCase().lastIndexOf("market value"))
+        : "";
+      const value = pdfNumbers([{ text: marketValueText }]).at(-1);
+      const schemeName = activeSection.names
+        .map((name) => ({ name: cleanCasName(name), score: casSchemeNameScore(name) }))
+        .filter((candidate) => candidate.name)
+        .sort((left, right) => right.score - left.score)[0]?.name;
+      if (Number.isFinite(value) && value > 0 && schemeName) {
+        const transactions = parseCasSectionTransactions(activeSection.lines)
+          .slice(0, MAX_CAS_TRANSACTIONS);
+        candidates.push({
+          name: schemeName,
+          value: String(value),
+          transactions,
+          closingUnitBalance,
+          sourceLine: activeSection.names[0].replace(/\s+/g, " ").slice(0, 240),
+          included: true,
+        });
+      }
+    }
+    activeSection = null;
+  }
+
+  return { foundSections, candidates };
 }
 
 async function extractCasPdf(file) {
@@ -949,13 +1241,29 @@ async function extractCasPdf(file) {
     const lines = [];
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
       const page = await pdf.getPage(pageNumber);
-      lines.push(...makePdfLines(await page.getTextContent()));
+      lines.push(...makePdfLines(await page.getTextContent()).map((line) => ({ ...line, pageNumber })));
     }
     if (!lines.length) {
       throw new Error("No selectable text was found. Scanned/image-only PDFs are not supported; use a searchable CAS PDF or CSV.");
     }
     const holderEmail = extractCasHolderEmail(lines);
-    return extractCasCandidates(lines).map((candidate) => ({ ...candidate, holder: holderEmail }));
+    const statementSections = extractCasStatementSections(lines);
+    let candidates;
+    if (statementSections.foundSections) {
+      candidates = statementSections.candidates;
+    } else {
+      candidates = extractCasCandidates(lines);
+      const hasClosingUnitBalances = lines.some((line) => /\bclosing\s+unit\s+balance\b/i.test(line.text));
+      const matchedBalances = attachCasClosingUnitBalances(lines, candidates);
+      if (hasClosingUnitBalances && matchedBalances === 0) {
+        throw new Error("Closing Unit Balance values were found, but could not be matched to mutual-fund sections. Verify that the CAS PDF contains selectable text and try again.");
+      }
+      if (hasClosingUnitBalances) {
+        candidates = candidates.filter((candidate) => candidate.closingUnitBalance > 0);
+      }
+      extractCasTransactions(lines, candidates);
+    }
+    return candidates.map((candidate) => ({ ...candidate, holder: holderEmail }));
   } catch (error) {
     if (passwordCancelled) return null;
     throw error;
@@ -1093,7 +1401,14 @@ function renderCasReviewRows() {
     const sourceCell = document.createElement("td");
     sourceCell.textContent = candidate.sourceLine;
     sourceCell.className = "cas-raw-cell";
-    row.append(includeCell, nameCell, holderCell, valueCell, sourceCell);
+    const transactionCell = document.createElement("td");
+    const transactions = candidate.transactions || [];
+    const transactionTotal = transactions.reduce((sum, transaction) => sum + transaction.amount, 0);
+    transactionCell.textContent = transactions.length
+      ? `${transactions.length} · ${goldCurrencyFormatter.format(transactionTotal)}`
+      : "None found";
+    transactionCell.className = "cas-transaction-cell";
+    row.append(includeCell, nameCell, holderCell, valueCell, transactionCell, sourceCell);
     body.append(row);
   }
   updateCasReviewCount();
@@ -1103,7 +1418,7 @@ function openCasReview(candidates) {
   casReviewCandidates = candidates;
   const intro = document.querySelector("#cas-review-intro");
   intro.textContent = candidates.length
-    ? "The PDF is read in this browser and is not uploaded. Verify each scheme name, holder email, and current market value; enter the statement email if it was not detected. Rows with only one detected number start unchecked."
+    ? "The PDF is read in this browser and is not uploaded. Verify each scheme name, holder email, and current market value; detected SIP/ISIP transactions are saved under the matching fund when available."
     : "The PDF is read in this browser and is not uploaded. No likely fund rows were detected, so add the scheme names, holder emails, and values manually below.";
   renderCasReviewRows();
   document.querySelector("#cas-review-dialog").showModal();
@@ -1147,6 +1462,7 @@ async function importCsvFile(file) {
     holder: headers.indexOf("holder"),
     quantityGrams: headers.indexOf("quantity (g)"),
     goldPurityKarat: headers.indexOf("purity (k)"),
+    casTransactions: headers.indexOf("transactions (json)"),
   };
   if ([columns.name, columns.type, columns.category, columns.value].some((column) => column < 0)) {
     showToast("This CSV is missing OurNetWorth columns. Export a CSV from the previous app and try again.");
@@ -1162,9 +1478,23 @@ async function importCsvFile(file) {
     const holder = (columns.holder >= 0 ? row[columns.holder]?.trim() : "") || getDefaultHolder();
     const gramsText = columns.quantityGrams >= 0 ? row[columns.quantityGrams]?.trim() || "" : "";
     const purityText = columns.goldPurityKarat >= 0 ? row[columns.goldPurityKarat]?.trim() || "" : "";
+    const transactionsText = columns.casTransactions >= 0 ? row[columns.casTransactions]?.trim() || "" : "";
     const hasGoldDetails = Boolean(gramsText || purityText);
     const quantityGrams = hasGoldDetails ? Number(gramsText) : null;
     const goldPurityKarat = hasGoldDetails ? Number(purityText) : null;
+    let casTransactions = [];
+    if (transactionsText) {
+      try {
+        casTransactions = JSON.parse(transactionsText);
+      } catch {
+        showToast(`CSV row ${index + 2} has invalid transaction JSON. Nothing was imported.`);
+        return;
+      }
+      if (!isValidCasTransactions(casTransactions)) {
+        showToast(`CSV row ${index + 2} has invalid SIP transaction details. Nothing was imported.`);
+        return;
+      }
+    }
     const goldDetailsValid = !hasGoldDetails || (
       category === "Gold" &&
       gramsText &&
@@ -1176,7 +1506,8 @@ async function importCsvFile(file) {
     );
     if (!name || (type !== "asset" && type !== "liability") ||
       !holder || Array.from(holder).length > 254 || categoryConfig[category]?.kind !== type ||
-      !Number.isFinite(value) || value <= 0 || !goldDetailsValid) {
+      !Number.isFinite(value) || value <= 0 || !goldDetailsValid ||
+      (casTransactions.length > 0 && (category !== "Mutual Funds" || type !== "asset"))) {
       showToast(`CSV row ${index + 2} has invalid entry details. Check the name, holder, category, value, and any gold weight/purity fields. Nothing was imported.`);
       return;
     }
@@ -1189,6 +1520,7 @@ async function importCsvFile(file) {
       value,
       quantity_grams: quantityGrams,
       gold_purity_karat: goldPurityKarat,
+      cas_transactions: casTransactions,
     });
   }
   if (!imported.length) {
@@ -1216,18 +1548,22 @@ async function importCasReviewRows() {
   }
   const rows = [...document.querySelectorAll("#cas-review-body tr")];
   const selectedRows = rows.filter((row) => row.querySelector("[data-cas-include]").checked);
-  const imported = selectedRows
-    .map((row) => ({
+  const imported = selectedRows.map((row) => {
+    const candidate = casReviewCandidates[rows.indexOf(row)];
+    return {
       household_id: householdId,
       name: row.querySelector("[data-cas-name]").value.trim(),
       holder: row.querySelector("[data-cas-holder]").value.trim(),
       category: "Mutual Funds",
       entry_type: "asset",
       value: Number(row.querySelector("[data-cas-value]").value),
-    }));
+      cas_transactions: candidate.transactions || [],
+    };
+  });
   if (!imported.length || imported.some((entry) =>
     !entry.name || Array.from(entry.name).length > 60 || !entry.holder ||
-    Array.from(entry.holder).length > 254 || !Number.isFinite(entry.value) || entry.value <= 0) ||
+    Array.from(entry.holder).length > 254 || !Number.isFinite(entry.value) || entry.value <= 0 ||
+    !isValidCasTransactions(entry.cas_transactions)) ||
     selectedRows.some((row) => !row.querySelector("[data-cas-holder]").validity.valid)) {
     updateCasReviewCount();
     return;
@@ -1379,6 +1715,13 @@ elements.form.addEventListener("submit", async (event) => {
 elements.body.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
+  if (button.dataset.toggleTransactions) {
+    const id = button.dataset.toggleTransactions;
+    if (expandedMutualFundIds.has(id)) expandedMutualFundIds.delete(id);
+    else expandedMutualFundIds.add(id);
+    renderTable();
+    return;
+  }
   if (button.dataset.edit) {
     const entry = entries.find((item) => item.id === button.dataset.edit);
     if (entry) openDialog(entry);
@@ -1409,10 +1752,10 @@ document.querySelector("#privacy-info").addEventListener("click", () => {
 });
 
 document.querySelector("#export-button").addEventListener("click", () => {
-  const rows = [["Name", "Holder", "Type", "Category", "Current value (INR)", "Quantity (g)", "Purity (K)", "Last updated", "Source"]];
+  const rows = [["Name", "Holder", "Type", "Category", "Current value (INR)", "Quantity (g)", "Purity (K)", "Transactions (JSON)", "Last updated", "Source"]];
   entries.forEach((entry) => rows.push([
     entry.name, entry.holder, entry.type, entry.category, String(entry.value),
-    entry.quantityGrams ?? "", entry.goldPurityKarat ?? "", entry.updated || "",
+    entry.quantityGrams ?? "", entry.goldPurityKarat ?? "", JSON.stringify(entry.casTransactions || []), entry.updated || "",
     entry.sourceKind === "zerodha" ? "Zerodha" : "Manual",
   ]));
   const csv = rows.map((row) => row.map((field) => `"${String(field).replaceAll('"', '""')}"`).join(",")).join("\r\n");

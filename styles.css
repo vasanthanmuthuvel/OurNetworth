@@ -212,7 +212,21 @@ th:last-child, td:last-child { width: 90px; padding-right: 2px; text-align: righ
 th:last-child { position: relative; }
 .holding-name { display: flex; align-items: center; gap: 9px; color: #34423a; font-size: 10px; font-weight: 700; }
 .holding-name-content { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.holding-expand-button { display: flex; align-items: flex-start; flex-direction: column; gap: 3px; padding: 0; color: inherit; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.holding-expand-button:hover > span, .holding-expand-button:focus-visible > span { color: #16866c; }
+.holding-expand-button:focus-visible { outline: 2px solid #b7dfcc; outline-offset: 3px; border-radius: 2px; }
+.holding-expand-button small { color: #718096; font-size: 8px; font-weight: 500; }
 .holding-detail { color: #87938c; font-size: 8px; font-weight: 500; }
+.mutual-fund-transactions-row > td { width: auto; height: auto; padding: 0 0 12px 40px; text-align: left; white-space: normal; }
+.mutual-fund-transactions { padding: 12px; border: 1px solid #e8edf1; border-radius: 9px; background: #f8fafb; }
+.mutual-fund-transactions-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 9px; color: #435168; font-size: 10px; }
+.mutual-fund-transactions-heading span { color: #738196; font-size: 9px; }
+.mutual-fund-transactions-scroll { overflow-x: auto; border: 1px solid #e8edf1; border-radius: 6px; background: white; }
+.mutual-fund-transactions-scroll table { min-width: 520px; }
+.mutual-fund-transactions-scroll th { height: 30px; padding: 0 9px; text-align: left; }
+.mutual-fund-transactions-scroll td { height: auto; padding: 8px 9px; color: #5f6e82; border-bottom: 1px solid #eef1f4; font-size: 9px; font-variant-numeric: tabular-nums; }
+.mutual-fund-transactions-scroll th:last-child, .mutual-fund-transactions-scroll td:last-child { width: auto; padding-right: 9px; text-align: right; }
+.mutual-fund-transactions-scroll td.transaction-amount { color: #35445a; font-weight: 600; }
 .holding-icon { display: grid; width: 26px; height: 26px; flex: 0 0 26px; place-items: center; border-radius: 7px; font-size: 11px; font-weight: 700; }
 .holding-icon.color-0 { color: #44805e; background: #e9f4ed; }
 .holding-icon.color-1 { color: #5282a5; background: #eaf1f7; }
@@ -746,7 +760,9 @@ td { height: 52px; color: #69778a; border-bottom-color: #edf0f4; font-size: 10px
 .cas-review-table th:nth-child(2) { min-width: 220px; }
 .cas-review-table th:nth-child(3) { min-width: 180px; }
 .cas-review-table th:nth-child(4) { min-width: 180px; }
+.cas-review-table th:nth-child(5) { min-width: 160px; }
 .cas-review-table th:last-child { min-width: 250px; }
+.cas-transaction-cell { color: #64748b; font-size: 9px; white-space: nowrap; }
 .cas-review-table td input[type="text"], .cas-review-table td input[type="number"] {
   width: 100%;
   min-width: 125px;

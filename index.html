@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=private-signin-1">
+    <link rel="stylesheet" href="styles.css?v=cas-sip-transactions-1">
   </head>
   <body>
     <main class="auth-gate" id="auth-gate">
@@ -292,12 +292,12 @@
         <div class="cas-review-table-wrap">
           <table class="cas-review-table">
             <thead>
-              <tr><th scope="col">Include</th><th scope="col">Fund name</th><th scope="col">Holder email</th><th scope="col">Current value (INR)</th><th scope="col">Text found in PDF</th></tr>
+              <tr><th scope="col">Include</th><th scope="col">Fund name</th><th scope="col">Holder email</th><th scope="col">Current value (INR)</th><th scope="col">SIP/ISIP transactions</th><th scope="col">Text found in PDF</th></tr>
             </thead>
             <tbody id="cas-review-body"></tbody>
           </table>
         </div>
-        <p class="cas-review-note">Only selected rows will be added to the shared household. Holder email is read from the statement when available; the importing account is never used as a fallback. Names are limited to 60 characters. PDF text extraction can misread statement layouts; check the value against your CAS. Scanned/image-only PDFs need searchable text first. Importing adds entries and does not replace existing ones.</p>
+        <p class="cas-review-note">Only selected rows will be added to the shared household. Holder email is read from the statement when available; the importing account is never used as a fallback. SIP/ISIP rows are detected from dated transaction lines; verify transaction totals against your CAS. Names are limited to 60 characters. Scanned/image-only PDFs need searchable text first. Importing adds entries and does not replace existing ones.</p>
         <div class="dialog-actions">
           <button class="button button-secondary" type="button" id="cas-review-cancel">Cancel</button>
           <button class="button button-primary" type="button" id="cas-review-import" disabled>Import selected</button>
@@ -323,6 +323,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="config.js"></script>
-    <script src="app.js?v=private-signin-1"></script>
+    <script src="app.js?v=cas-sip-transactions-15"></script>
   </body>
 </html>

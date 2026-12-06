@@ -42,7 +42,6 @@ const elements = {
   authTitle: document.querySelector("#auth-title"),
   authDescription: document.querySelector("#auth-description"),
   authLinks: document.querySelector("#auth-links"),
-  authModeToggle: document.querySelector("#auth-mode-toggle"),
   forgotPassword: document.querySelector("#forgot-password"),
   authPending: document.querySelector("#auth-pending"),
   authSetup: document.querySelector("#auth-setup"),
@@ -86,7 +85,6 @@ let goldRatesByPurity = null;
 let goldQuoteUpdatedLabel = "";
 let goldRateRequestId = 0;
 let editingId = null;
-let authMode = "signin";
 let toastTimer;
 let refreshTimer;
 let refreshInProgress = false;
@@ -130,30 +128,20 @@ function setAuthMessage(message = "", isError = false) {
 function showAuthScreen(mode = "signin") {
   elements.app.hidden = true;
   elements.authGate.hidden = false;
-  elements.authForm.hidden = mode !== "signin" && mode !== "signup";
-  elements.authLinks.hidden = mode !== "signin" && mode !== "signup";
+  elements.authForm.hidden = mode !== "signin";
+  elements.authLinks.hidden = mode !== "signin";
   elements.authPending.hidden = mode !== "pending";
   elements.authSetup.hidden = mode !== "setup";
   elements.resetForm.hidden = mode !== "recovery";
   if (mode === "recovery") {
     elements.authTitle.textContent = "Choose a new password";
     elements.authDescription.textContent = "Set a new password to secure your account.";
+  } else if (mode === "signin") {
+    elements.authTitle.textContent = "Welcome back";
+    elements.authDescription.textContent = "Sign in to securely view and update your shared portfolio.";
+    elements.authSubmit.textContent = "Sign in";
+    elements.authPassword.autocomplete = "current-password";
   }
-  if (mode === "signin" || mode === "signup") setAuthMode(mode);
-}
-
-function setAuthMode(mode) {
-  authMode = mode;
-  const isSignup = mode === "signup";
-  elements.authTitle.textContent = isSignup ? "Create your account" : "Welcome back";
-  elements.authDescription.textContent = isSignup
-    ? "Create your individual account. The household owner must grant access before portfolio data is available."
-    : "Sign in to securely view and update your shared portfolio.";
-  elements.authSubmit.textContent = isSignup ? "Create account" : "Sign in";
-  elements.authPassword.autocomplete = isSignup ? "new-password" : "current-password";
-  elements.authModeToggle.textContent = isSignup ? "Back to sign in" : "Create an account";
-  elements.forgotPassword.hidden = isSignup;
-  setAuthMessage("");
 }
 
 function showPendingMessage(title, description, errorMessage = "") {
@@ -1512,10 +1500,6 @@ document.querySelector("#pending-sign-out").addEventListener("click", async () =
   if (error) setAuthMessage("Could not sign out. Try again.", true);
 });
 
-elements.authModeToggle.addEventListener("click", () => {
-  showAuthScreen(authMode === "signin" ? "signup" : "signin");
-});
-
 elements.authForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!supabaseClient) return;
@@ -1523,17 +1507,13 @@ elements.authForm.addEventListener("submit", async (event) => {
   const password = elements.authPassword.value;
   elements.authSubmit.disabled = true;
   setAuthMessage("");
-  const result = authMode === "signup"
-    ? await supabaseClient.auth.signUp({ email, password, options: { emailRedirectTo: window.location.href } })
-    : await supabaseClient.auth.signInWithPassword({ email, password });
+  const result = await supabaseClient.auth.signInWithPassword({ email, password });
   elements.authSubmit.disabled = false;
   if (result.error) {
     setAuthMessage(result.error.message, true);
     return;
   }
-  if (authMode === "signup" && !result.data.session) {
-    setAuthMessage("Account created. Check your email to confirm it, then sign in.");
-  } else if (result.data.session) {
+  if (result.data.session) {
     await handleSession(result.data.session);
   } else {
     setAuthMessage("Sign-in completed, but no session was returned. Try signing in again.", true);

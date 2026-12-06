@@ -12,17 +12,22 @@ The portfolio table supports sorting by each column and filtering by category; s
 4. In **Authentication → URL Configuration**, set the Site URL to your app URL. Add the exact local app URL and deployed app URL to Redirect URLs. Password recovery and email confirmation return to the current app URL.
 5. Add your Supabase **Project URL** and **anon / publishable key** to `config.js`. These are browser-visible values; they are not database passwords. Never use a `service_role` or secret key in this app.
 6. Serve the app over HTTP for local testing, for example: `python3 -m http.server 8000`, then open `http://localhost:8000`. Add that URL to Supabase Redirect URLs.
-7. Create an account for each of you using **Create an account** in the app, and complete any email confirmations.
+7. In Supabase **Authentication → Users**, invite/create an account for each of you and complete any email confirmations. The app itself is sign-in only.
 8. In **SQL Editor**, open [`supabase/bootstrap-household.example.sql`](./supabase/bootstrap-household.example.sql), replace the two email placeholders in the editor with your account emails, and run it once. Do not save real addresses in the repository. This creates a household with exactly those two members.
-9. After both accounts can sign in, disable new user sign-ups in Supabase Auth settings. Existing users can still sign in. The database RLS policies remain the protection for portfolio data.
+9. After both accounts can sign in, disable new user sign-ups in **Authentication → Settings → User Signups**. The app also has no account-creation link; only the two existing household members should be invited/added. Existing users can still sign in. The database RLS policies remain the protection for portfolio data.
 
 For an existing project, rerun the latest [`supabase/schema.sql`](./supabase/schema.sql) to add or update the NPS category, asset-holder, and Gold weight/purity fields. Existing rows without a recorded holder are set to **Unassigned**, rather than guessing from the importing account. The next Zerodha sync uses the email returned by the connected Zerodha profile. New CAS imports use one clearly labeled email found in the statement, never the importing account; if the email is missing or ambiguous, enter the statement email in the review. Old CAS rows cannot be re-read from the database, so edit their holder or reimport the statement. Redeploy the updated `kite-sync` Edge Function and sync stocks again.
 
 ## Deploying
 
-The app can be deployed as a static site, including GitHub Pages. The app code and Supabase anon key are visible to visitors by design; authentication and RLS—not a hidden frontend URL or private GitHub repository—protect portfolio data. Anyone who is not in the household gets no access to the rows. Do not store portfolio values, exports, passwords, database passwords, or service-role keys in GitHub.
+This repository includes a GitHub Actions workflow that publishes only the static app files to GitHub Pages whenever `main` is updated.
 
-Add your deployed app URL to Supabase Redirect URLs before using email confirmation or password recovery. Use HTTPS for a public deployment.
+1. In GitHub, open **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**.
+2. Push/merge the app to `main`. In **Actions**, wait for **Deploy private OurNetWorth app** to succeed.
+3. Open `https://vasanthanmuthuvel.github.io/OurNetworth/` and add that exact URL to Supabase **Authentication → URL Configuration → Redirect URLs**. Use it as the Site URL if it is your primary app URL.
+4. In Supabase **Authentication → Settings → User Signups**, turn off new sign-ups after both your and your wife's accounts exist. The app only offers sign-in; keep only your two accounts in `household_members`.
+
+The published sign-in page is publicly reachable; only signed-in members of your Supabase household can load portfolio data. The app's source and Supabase publishable key are visible in a static site by design. Supabase row-level security (RLS), not a hidden URL or private GitHub repository, protects your portfolio. Do not store portfolio values, exports, passwords, database passwords, or service-role keys in GitHub. GitHub Pages availability for a private source repository depends on your GitHub plan; if GitHub requires an upgrade, either upgrade or publish this app from a separate public repository containing only the static app files. Data remains protected by Supabase RLS.
 
 ## Moving an existing portfolio
 

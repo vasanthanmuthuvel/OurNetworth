@@ -463,10 +463,11 @@ function renderMutualFundInsights() {
   const contributionMilestones = [];
   let cumulativeContributions = 0;
   let nextContributionMilestone = 1_000_000;
+  const milestoneCeiling = Math.floor(portfolioValue / 1_000_000) * 1_000_000;
 
   transactions.forEach((transaction) => {
     cumulativeContributions += transaction.amount;
-    while (cumulativeContributions >= nextContributionMilestone) {
+    while (cumulativeContributions >= nextContributionMilestone && nextContributionMilestone <= milestoneCeiling) {
       contributionMilestones.push({
         amount: nextContributionMilestone,
         date: transaction.date,
@@ -480,7 +481,7 @@ function renderMutualFundInsights() {
   const overview = `
     <div class="mf-insights-overview">
       <article class="mf-insight-stat"><span>Current MF portfolio value</span><strong>${amountText(portfolioValue)}</strong></article>
-      <article class="mf-insight-stat"><span>Recorded SIP/ISIP contributions</span><strong>${amountText(contributionTotal)}</strong></article>
+      <article class="mf-insight-stat"><span>Recorded SIP/ISIP contributions · gross invested</span><strong>${amountText(contributionTotal)}</strong></article>
       <article class="mf-insight-stat"><span>Average recorded monthly investment · last 12 months</span><strong>${amountText(averageMonthlyContribution)}</strong></article>
     </div>`;
 
@@ -489,22 +490,23 @@ function renderMutualFundInsights() {
     journeyMarkup = `<p class="mf-insight-empty">No dated SIP/ISIP transactions are recorded yet. Import a searchable CAS statement with transaction history to see when your tracked journey began and which contribution milestones you reached.</p>`;
   } else {
     const journeyDuration = formatElapsedMFTime(firstTransaction.date, new Date());
-    const milestoneItems = contributionMilestones.slice(0, 10).map((milestone, index) => {
+    const milestoneItems = contributionMilestones.map((milestone, index) => {
       const milestoneDuration = formatElapsedMFTime(firstTransaction.date, milestone.date);
       const trivia = index === 0
         ? `Your recorded contributions reached this milestone ${milestoneDuration} after your first tracked investment.`
         : `A recorded SIP/ISIP in ${escapeHtml(milestone.fundName)} took you across this milestone ${milestoneDuration} after your journey began.`;
       return `<li class="mf-milestone-item">
         <span class="mf-milestone-mark" aria-hidden="true">✓</span>
-        <div><strong>${hiddenBalances ? "••••••••" : formatMFContributionMilestone(milestone.amount)}</strong><span>Reached ${formatMFInsightDate(milestone.date)}</span><p>${trivia}</p></div>
+        <div><strong>${hiddenBalances ? "••••••••" : formatMFContributionMilestone(milestone.amount)}</strong><span>Crossed on ${formatMFInsightDate(milestone.date)}</span><p>${trivia}</p></div>
       </li>`;
     }).join("");
-    const remainingMilestones = contributionMilestones.length - 10;
     journeyMarkup = `
       <p class="mf-insight-story">Your earliest recorded SIP/ISIP was in <strong>${escapeHtml(firstTransaction.fundName)}</strong> on <strong>${formatMFInsightDate(firstTransaction.date)}</strong>. That is ${journeyDuration} of tracked investing.</p>
       ${contributionMilestones.length
-        ? `<h4 class="mf-insight-subtitle">Contribution milestones</h4><ol class="mf-milestone-list">${milestoneItems}</ol>${remainingMilestones > 0 ? `<p class="mf-milestone-more">And ${remainingMilestones} more recorded contribution milestones.</p>` : ""}`
-        : `<p class="mf-insight-empty">Your recorded SIP/ISIP contributions have not crossed ₹10 lakh yet. This uses only transactions available in the imported CAS history.</p>`}`;
+        ? `<h4 class="mf-insight-subtitle">Contribution milestones</h4><ol class="mf-milestone-list">${milestoneItems}</ol>`
+        : `<p class="mf-insight-empty">${contributionTotal >= 1_000_000
+          ? `Your recorded contributions exceed today's MF value of ${amountText(portfolioValue)}, so no contribution milestones fit under the current-value limit.`
+          : "Your recorded SIP/ISIP contributions have not crossed ₹10 lakh yet."} This uses only transactions available in the imported CAS history.</p>`}`;
   }
 
   const firstForecastTarget = (Math.floor(portfolioValue / 1_000_000) + 1) * 1_000_000;
@@ -527,13 +529,14 @@ function renderMutualFundInsights() {
     <div class="mf-insights-columns">
       <section class="mf-insight-card" aria-labelledby="mf-journey-heading">
         <span class="mf-insight-kicker">INVESTMENT JOURNEY</span>
-        <h3 id="mf-journey-heading">Your recorded milestones</h3>
+        <h3 id="mf-journey-heading">Cumulative invested milestones</h3>
+        <p class="mf-insight-note">Each date is when cumulative recorded contributions crossed that milestone, not when your SIPs began. Milestones are capped at today's MF value of ${amountText(portfolioValue)}.</p>
         ${journeyMarkup}
       </section>
       <section class="mf-insight-card mf-forecast-card" aria-labelledby="mf-forecast-heading">
         <span class="mf-insight-kicker">ILLUSTRATIVE OUTLOOK</span>
-        <h3 id="mf-forecast-heading">Possible portfolio-value milestones</h3>
-        <p class="mf-insight-story">At an assumed 8% annual return and ${amountText(averageMonthlyContribution)} average monthly contribution, your MF portfolio could reach:</p>
+        <h3 id="mf-forecast-heading">Future portfolio-value estimates</h3>
+        <p class="mf-insight-story">Today's MF value is ${amountText(portfolioValue)}. The targets below are future estimates, not amounts you currently hold. They assume an 8% annual return and ${amountText(averageMonthlyContribution)} average monthly contribution:</p>
         <ol class="mf-forecast-list">${forecastItems}</ol>
       </section>
     </div>

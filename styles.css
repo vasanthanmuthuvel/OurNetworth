@@ -824,6 +824,7 @@ td { height: 52px; color: #69778a; border-bottom-color: #edf0f4; font-size: 10px
 .mf-insight-kicker { color: #84918a; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
 .mf-insight-card h3 { margin: 6px 0 12px; color: #183c33; font-family: var(--font-display); font-size: 14px; }
 .mf-insight-story, .mf-insight-empty { margin: 0 0 13px; color: #67756e; font-size: 10px; line-height: 1.65; }
+.mf-insight-note { margin: -4px 0 13px; color: #78827d; font-size: 9px; line-height: 1.55; }
 .mf-insight-story strong { color: #34483e; }
 .mf-insight-empty { padding: 11px 12px; border-radius: 8px; background: #f6f8f7; }
 .mf-insight-subtitle { margin: 16px 0 8px; color: #65756c; font-size: 9px; font-weight: 700; letter-spacing: .4px; }

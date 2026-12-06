@@ -402,7 +402,7 @@ function formatMFInsightDate(date) {
   }).format(date);
 }
 
-function formatMFContributionMilestone(value) {
+function formatMFValueMilestone(value) {
   const millions = value / 1_000_000;
   return `${formatMoney(value)} (₹${millions}M)`;
 }
@@ -452,7 +452,6 @@ function renderMutualFundInsights() {
 
   const portfolioValue = fundEntries.reduce((total, entry) => total + (Number.isFinite(entry.value) ? entry.value : 0), 0);
   const transactions = getRecordedMFTransactions(fundEntries);
-  const contributionTotal = transactions.reduce((total, transaction) => total + transaction.amount, 0);
   const firstTransaction = transactions[0];
   const recentCutoff = new Date();
   recentCutoff.setMonth(recentCutoff.getMonth() - 12);
@@ -460,54 +459,35 @@ function renderMutualFundInsights() {
     .filter((transaction) => transaction.date.getTime() >= recentCutoff.getTime() && transaction.date.getTime() <= Date.now())
     .reduce((total, transaction) => total + transaction.amount, 0);
   const averageMonthlyContribution = recentContributions / 12;
-  const contributionMilestones = [];
-  let cumulativeContributions = 0;
-  let nextContributionMilestone = 1_000_000;
-  const milestoneCeiling = Math.floor(portfolioValue / 1_000_000) * 1_000_000;
-
-  transactions.forEach((transaction) => {
-    cumulativeContributions += transaction.amount;
-    while (cumulativeContributions >= nextContributionMilestone && nextContributionMilestone <= milestoneCeiling) {
-      contributionMilestones.push({
-        amount: nextContributionMilestone,
-        date: transaction.date,
-        fundName: transaction.fundName,
-      });
-      nextContributionMilestone += 1_000_000;
-    }
-  });
+  const portfolioMilestones = Array.from(
+    { length: Math.floor(portfolioValue / 1_000_000) },
+    (_, index) => (index + 1) * 1_000_000,
+  );
 
   const amountText = (value) => hiddenBalances ? "••••••••" : formatMoney(value);
   const overview = `
     <div class="mf-insights-overview">
       <article class="mf-insight-stat"><span>Current MF portfolio value</span><strong>${amountText(portfolioValue)}</strong></article>
-      <article class="mf-insight-stat"><span>Recorded SIP/ISIP contributions · gross invested</span><strong>${amountText(contributionTotal)}</strong></article>
       <article class="mf-insight-stat"><span>Average recorded monthly investment · last 12 months</span><strong>${amountText(averageMonthlyContribution)}</strong></article>
+      <article class="mf-insight-stat"><span>Earliest recorded SIP/ISIP</span><strong>${firstTransaction ? formatMFInsightDate(firstTransaction.date) : "Unavailable"}</strong></article>
     </div>`;
 
-  let journeyMarkup;
-  if (!firstTransaction) {
-    journeyMarkup = `<p class="mf-insight-empty">No dated SIP/ISIP transactions are recorded yet. Import a searchable CAS statement with transaction history to see when your tracked journey began and which contribution milestones you reached.</p>`;
-  } else {
-    const journeyDuration = formatElapsedMFTime(firstTransaction.date, new Date());
-    const milestoneItems = contributionMilestones.map((milestone, index) => {
-      const milestoneDuration = formatElapsedMFTime(firstTransaction.date, milestone.date);
-      const trivia = index === 0
-        ? `Your recorded contributions reached this milestone ${milestoneDuration} after your first tracked investment.`
-        : `A recorded SIP/ISIP in ${escapeHtml(milestone.fundName)} took you across this milestone ${milestoneDuration} after your journey began.`;
-      return `<li class="mf-milestone-item">
-        <span class="mf-milestone-mark" aria-hidden="true">✓</span>
-        <div><strong>${hiddenBalances ? "••••••••" : formatMFContributionMilestone(milestone.amount)}</strong><span>Crossed on ${formatMFInsightDate(milestone.date)}</span><p>${trivia}</p></div>
-      </li>`;
-    }).join("");
-    journeyMarkup = `
-      <p class="mf-insight-story">Your earliest recorded SIP/ISIP was in <strong>${escapeHtml(firstTransaction.fundName)}</strong> on <strong>${formatMFInsightDate(firstTransaction.date)}</strong>. That is ${journeyDuration} of tracked investing.</p>
-      ${contributionMilestones.length
-        ? `<h4 class="mf-insight-subtitle">Contribution milestones</h4><ol class="mf-milestone-list">${milestoneItems}</ol>`
-        : `<p class="mf-insight-empty">${contributionTotal >= 1_000_000
-          ? `Your recorded contributions exceed today's MF value of ${amountText(portfolioValue)}, so no contribution milestones fit under the current-value limit.`
-          : "Your recorded SIP/ISIP contributions have not crossed ₹10 lakh yet."} This uses only transactions available in the imported CAS history.</p>`}`;
-  }
+  const journeyDuration = firstTransaction ? formatElapsedMFTime(firstTransaction.date, new Date()) : null;
+  const journeyStartMarkup = firstTransaction
+    ? `<p class="mf-insight-story">Your earliest recorded SIP/ISIP was in <strong>${escapeHtml(firstTransaction.fundName)}</strong> on <strong>${formatMFInsightDate(firstTransaction.date)}</strong>. That is ${journeyDuration} of tracked investing.</p>`
+    : `<p class="mf-insight-empty">No dated SIP/ISIP history is recorded, so the investment start date is unavailable. Import a searchable CAS statement to show it.</p>`;
+  const portfolioMilestoneItems = portfolioMilestones.map((milestone, index) => {
+    const trivia = index === 0
+      ? "Your current MF portfolio value is at least ₹10 lakh."
+      : "Your current MF portfolio value includes this level.";
+    return `<li class="mf-milestone-item">
+      <span class="mf-milestone-mark" aria-hidden="true">✓</span>
+      <div><strong>${hiddenBalances ? "••••••••" : formatMFValueMilestone(milestone)}</strong><span>Included in current MF value</span><p>${trivia}</p></div>
+    </li>`;
+  }).join("");
+  const portfolioMilestoneMarkup = portfolioMilestoneItems
+    ? `<ol class="mf-milestone-list">${portfolioMilestoneItems}</ol>`
+    : `<p class="mf-insight-empty">Your current MF portfolio value has not reached ₹10 lakh yet.</p>`;
 
   const firstForecastTarget = (Math.floor(portfolioValue / 1_000_000) + 1) * 1_000_000;
   const forecastItems = [0, 1, 2].map((offset) => {
@@ -529,9 +509,10 @@ function renderMutualFundInsights() {
     <div class="mf-insights-columns">
       <section class="mf-insight-card" aria-labelledby="mf-journey-heading">
         <span class="mf-insight-kicker">INVESTMENT JOURNEY</span>
-        <h3 id="mf-journey-heading">Cumulative invested milestones</h3>
-        <p class="mf-insight-note">Each date is when cumulative recorded contributions crossed that milestone, not when your SIPs began. Milestones are capped at today's MF value of ${amountText(portfolioValue)}.</p>
-        ${journeyMarkup}
+        <h3 id="mf-journey-heading">Current MF value milestones</h3>
+        <p class="mf-insight-note">These are thresholds met by today's portfolio value, capped at ${amountText(portfolioValue)}. Historical portfolio values are not stored, so exact dates when these levels were first crossed are unavailable.</p>
+        ${journeyStartMarkup}
+        ${portfolioMilestoneMarkup}
       </section>
       <section class="mf-insight-card mf-forecast-card" aria-labelledby="mf-forecast-heading">
         <span class="mf-insight-kicker">ILLUSTRATIVE OUTLOOK</span>

@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=cas-sip-transactions-1">
+    <link rel="stylesheet" href="styles.css?v=mf-insights-1">
   </head>
   <body>
     <main class="auth-gate" id="auth-gate">
@@ -185,6 +185,18 @@
             </article>
           </section>
 
+          <section class="panel mf-insights-panel" id="mf-insights-panel" aria-labelledby="mf-insights-title" hidden>
+            <div class="mf-insights-header">
+              <div>
+                <span class="dialog-eyebrow">PRIVATE, ON-DEVICE INSIGHTS</span>
+                <h2 id="mf-insights-title">Your mutual fund journey</h2>
+                <p>Milestones and an illustrative outlook from your recorded MF data.</p>
+              </div>
+              <span class="mf-insights-badge">MF JOURNEY</span>
+            </div>
+            <div class="mf-insights-content" id="mf-insights-content" aria-live="polite"></div>
+          </section>
+
           <section class="panel holdings-panel" id="holdings-section">
             <div class="holdings-header">
               <div><h2 id="holdings-title">Your portfolio</h2><p id="holdings-description">Everything you own and owe, all in one place.</p></div>
@@ -323,6 +335,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="config.js"></script>
-    <script src="app.js?v=cas-sip-transactions-15"></script>
+    <script src="app.js?v=mf-insights-2"></script>
   </body>
 </html>

@@ -808,3 +808,55 @@ td { height: 52px; color: #69778a; border-bottom-color: #edf0f4; font-size: 10px
   .import-button { display: inline-flex; height: 32px; padding: 0 8px; font-size: 9px; }
   .export-button { display: none; }
 }
+
+.mf-insights-panel { margin-bottom: 22px; padding: 24px; }
+.mf-insights-panel[hidden] { display: none; }
+.mf-insights-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
+.mf-insights-header h2 { margin: 5px 0 4px; font-family: var(--font-display); font-size: 19px; letter-spacing: -.5px; }
+.mf-insights-header p { margin: 0; color: #78827d; font-size: 11px; line-height: 1.5; }
+.mf-insights-badge { flex: 0 0 auto; padding: 7px 10px; color: #18795b; border: 1px solid #d5e9dd; border-radius: 20px; background: #f0f8f3; font-size: 8px; font-weight: 700; letter-spacing: .8px; }
+.mf-insights-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 13px; }
+.mf-insight-stat { display: grid; min-height: 78px; align-content: center; gap: 8px; padding: 14px 16px; border: 1px solid #e8eeea; border-radius: 10px; background: #fbfcfb; }
+.mf-insight-stat span { color: #78827d; font-size: 10px; line-height: 1.4; }
+.mf-insight-stat strong { color: #183c33; font-family: var(--font-display); font-size: 17px; letter-spacing: -.3px; overflow-wrap: anywhere; }
+.mf-insights-columns { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(260px, .85fr); gap: 13px; }
+.mf-insight-card { min-width: 0; padding: 18px; border: 1px solid #e8eeea; border-radius: 10px; background: #fff; }
+.mf-insight-kicker { color: #84918a; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+.mf-insight-card h3 { margin: 6px 0 12px; color: #183c33; font-family: var(--font-display); font-size: 14px; }
+.mf-insight-story, .mf-insight-empty { margin: 0 0 13px; color: #67756e; font-size: 10px; line-height: 1.65; }
+.mf-insight-story strong { color: #34483e; }
+.mf-insight-empty { padding: 11px 12px; border-radius: 8px; background: #f6f8f7; }
+.mf-insight-subtitle { margin: 16px 0 8px; color: #65756c; font-size: 9px; font-weight: 700; letter-spacing: .4px; }
+.mf-milestone-list, .mf-forecast-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.mf-milestone-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-radius: 8px; background: #f5f9f6; }
+.mf-milestone-mark { display: grid; width: 20px; height: 20px; flex: 0 0 20px; place-items: center; color: #18795b; border-radius: 50%; background: #e2f1e8; font-size: 11px; font-weight: 700; }
+.mf-milestone-item > div { display: grid; min-width: 0; gap: 3px; }
+.mf-milestone-item strong { color: #284b3c; font-size: 10px; }
+.mf-milestone-item span:not(.mf-milestone-mark) { color: #84918a; font-size: 9px; }
+.mf-milestone-item p { margin: 3px 0 0; color: #68776f; font-size: 9px; line-height: 1.55; }
+.mf-milestone-more { margin: 8px 0 0; color: #78827d; font-size: 9px; }
+.mf-forecast-card { background: linear-gradient(145deg, #fbfdfb, #f3f8f5); }
+.mf-forecast-card .mf-insight-story { margin-bottom: 14px; }
+.mf-forecast-list { gap: 7px; }
+.mf-forecast-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 12px; border: 1px solid #e7eee9; border-radius: 8px; background: #fff; }
+.mf-forecast-item strong { color: #284b3c; font-size: 10px; }
+.mf-forecast-item span { color: #75837b; font-size: 9px; text-align: right; }
+.mf-insight-disclaimer { margin: 14px 1px 0; color: #87918b; font-size: 9px; line-height: 1.6; }
+
+@media (max-width: 760px) {
+  .mf-insights-columns { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 540px) {
+  .mf-insights-panel { padding: 17px 13px; }
+  .mf-insights-header { gap: 10px; }
+  .mf-insights-header h2 { font-size: 16px; }
+  .mf-insights-header p { font-size: 10px; }
+  .mf-insights-badge { padding: 6px 7px; font-size: 7px; }
+  .mf-insights-overview { grid-template-columns: 1fr; gap: 7px; }
+  .mf-insight-stat { min-height: 66px; padding: 11px 13px; }
+  .mf-insight-stat strong { font-size: 15px; }
+  .mf-insight-card { padding: 14px 12px; }
+  .mf-forecast-item { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .mf-forecast-item span { text-align: left; }
+}

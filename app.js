@@ -363,10 +363,188 @@ function renderTable() {
   document.querySelector("#table-count").textContent = `${visible.length} ${visible.length === 1 ? "entry" : "entries"}`;
 }
 
+function parseMFTransactionDate(value) {
+  const match = String(value).trim().match(/^(\d{1,4})[-/. ]([A-Za-z]{3,9}|\d{1,2})[-/. ](\d{2,4})/);
+  if (!match) return null;
+
+  let year;
+  let month;
+  let day;
+  if (match[1].length === 4) {
+    year = Number(match[1]);
+    month = Number(match[2]) - 1;
+    day = Number(match[3]);
+  } else {
+    day = Number(match[1]);
+    year = Number(match[3]);
+    if (/^\d+$/.test(match[2])) {
+      month = Number(match[2]) - 1;
+    } else {
+      const monthName = match[2].slice(0, 3).toLowerCase();
+      month = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(monthName);
+    }
+    if (year < 100) year += year < 50 ? 2000 : 1900;
+  }
+
+  if (year < 1900 || month < 0 || month > 11 || day < 1 || day > 31) return null;
+  const date = new Date(Date.UTC(year, month, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month && date.getUTCDate() === day
+    ? date
+    : null;
+}
+
+function formatMFInsightDate(date) {
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+function formatMFContributionMilestone(value) {
+  const millions = value / 1_000_000;
+  return `${formatMoney(value)} (₹${millions}M)`;
+}
+
+function formatElapsedMFTime(start, end) {
+  const months = Math.max(0, (end.getUTCFullYear() - start.getUTCFullYear()) * 12 + end.getUTCMonth() - start.getUTCMonth());
+  if (months === 0) return "less than a month";
+  const years = Math.floor(months / 12);
+  const remainingMonths = months % 12;
+  if (!years) return `${months} ${months === 1 ? "month" : "months"}`;
+  if (!remainingMonths) return `${years} ${years === 1 ? "year" : "years"}`;
+  return `${years} ${years === 1 ? "year" : "years"} and ${remainingMonths} ${remainingMonths === 1 ? "month" : "months"}`;
+}
+
+function getRecordedMFTransactions(fundEntries) {
+  const transactions = [];
+  fundEntries.forEach((entry) => {
+    (Array.isArray(entry.casTransactions) ? entry.casTransactions : []).forEach((transaction) => {
+      const date = parseMFTransactionDate(transaction.date);
+      if (!date || !Number.isFinite(transaction.amount) || transaction.amount <= 0 ||
+        date.getTime() > Date.now() || !["SIP", "ISIP"].includes(transaction.type)) return;
+      transactions.push({ date, amount: transaction.amount, type: transaction.type, fundName: entry.name });
+    });
+  });
+  return transactions.sort((a, b) => a.date - b.date);
+}
+
+function estimateMFMonthsToTarget(currentValue, monthlyContribution, target, annualReturn) {
+  if (currentValue >= target) return 0;
+  if (currentValue <= 0 && monthlyContribution <= 0) return null;
+
+  const monthlyReturn = Math.pow(1 + annualReturn, 1 / 12) - 1;
+  let projectedValue = currentValue;
+  for (let month = 1; month <= 480; month += 1) {
+    projectedValue += projectedValue * monthlyReturn + monthlyContribution;
+    if (projectedValue >= target) return month;
+  }
+  return null;
+}
+
+function renderMutualFundInsights() {
+  const panel = document.querySelector("#mf-insights-panel");
+  const content = document.querySelector("#mf-insights-content");
+  const fundEntries = entries.filter((entry) => entry.type === "asset" && entry.category === "Mutual Funds");
+  panel.hidden = fundEntries.length === 0;
+  if (!fundEntries.length) return;
+
+  const portfolioValue = fundEntries.reduce((total, entry) => total + (Number.isFinite(entry.value) ? entry.value : 0), 0);
+  const transactions = getRecordedMFTransactions(fundEntries);
+  const contributionTotal = transactions.reduce((total, transaction) => total + transaction.amount, 0);
+  const firstTransaction = transactions[0];
+  const recentCutoff = new Date();
+  recentCutoff.setMonth(recentCutoff.getMonth() - 12);
+  const recentContributions = transactions
+    .filter((transaction) => transaction.date.getTime() >= recentCutoff.getTime() && transaction.date.getTime() <= Date.now())
+    .reduce((total, transaction) => total + transaction.amount, 0);
+  const averageMonthlyContribution = recentContributions / 12;
+  const contributionMilestones = [];
+  let cumulativeContributions = 0;
+  let nextContributionMilestone = 1_000_000;
+
+  transactions.forEach((transaction) => {
+    cumulativeContributions += transaction.amount;
+    while (cumulativeContributions >= nextContributionMilestone) {
+      contributionMilestones.push({
+        amount: nextContributionMilestone,
+        date: transaction.date,
+        fundName: transaction.fundName,
+      });
+      nextContributionMilestone += 1_000_000;
+    }
+  });
+
+  const amountText = (value) => hiddenBalances ? "••••••••" : formatMoney(value);
+  const overview = `
+    <div class="mf-insights-overview">
+      <article class="mf-insight-stat"><span>Current MF portfolio value</span><strong>${amountText(portfolioValue)}</strong></article>
+      <article class="mf-insight-stat"><span>Recorded SIP/ISIP contributions</span><strong>${amountText(contributionTotal)}</strong></article>
+      <article class="mf-insight-stat"><span>Average recorded monthly investment · last 12 months</span><strong>${amountText(averageMonthlyContribution)}</strong></article>
+    </div>`;
+
+  let journeyMarkup;
+  if (!firstTransaction) {
+    journeyMarkup = `<p class="mf-insight-empty">No dated SIP/ISIP transactions are recorded yet. Import a searchable CAS statement with transaction history to see when your tracked journey began and which contribution milestones you reached.</p>`;
+  } else {
+    const journeyDuration = formatElapsedMFTime(firstTransaction.date, new Date());
+    const milestoneItems = contributionMilestones.slice(0, 10).map((milestone, index) => {
+      const milestoneDuration = formatElapsedMFTime(firstTransaction.date, milestone.date);
+      const trivia = index === 0
+        ? `Your recorded contributions reached this milestone ${milestoneDuration} after your first tracked investment.`
+        : `A recorded SIP/ISIP in ${escapeHtml(milestone.fundName)} took you across this milestone ${milestoneDuration} after your journey began.`;
+      return `<li class="mf-milestone-item">
+        <span class="mf-milestone-mark" aria-hidden="true">✓</span>
+        <div><strong>${hiddenBalances ? "••••••••" : formatMFContributionMilestone(milestone.amount)}</strong><span>Reached ${formatMFInsightDate(milestone.date)}</span><p>${trivia}</p></div>
+      </li>`;
+    }).join("");
+    const remainingMilestones = contributionMilestones.length - 10;
+    journeyMarkup = `
+      <p class="mf-insight-story">Your earliest recorded SIP/ISIP was in <strong>${escapeHtml(firstTransaction.fundName)}</strong> on <strong>${formatMFInsightDate(firstTransaction.date)}</strong>. That is ${journeyDuration} of tracked investing.</p>
+      ${contributionMilestones.length
+        ? `<h4 class="mf-insight-subtitle">Contribution milestones</h4><ol class="mf-milestone-list">${milestoneItems}</ol>${remainingMilestones > 0 ? `<p class="mf-milestone-more">And ${remainingMilestones} more recorded contribution milestones.</p>` : ""}`
+        : `<p class="mf-insight-empty">Your recorded SIP/ISIP contributions have not crossed ₹10 lakh yet. This uses only transactions available in the imported CAS history.</p>`}`;
+  }
+
+  const firstForecastTarget = (Math.floor(portfolioValue / 1_000_000) + 1) * 1_000_000;
+  const forecastItems = [0, 1, 2].map((offset) => {
+    const target = firstForecastTarget + offset * 1_000_000;
+    const months = estimateMFMonthsToTarget(portfolioValue, averageMonthlyContribution, target, 0.08);
+    let estimate = "Not reached within 40 years at this pace";
+    if (months === 0) {
+      estimate = "Already reached";
+    } else if (months != null) {
+      const estimatedDate = new Date();
+      estimatedDate.setDate(1);
+      estimatedDate.setMonth(estimatedDate.getMonth() + months);
+      estimate = `Around ${formatMFInsightDate(new Date(Date.UTC(estimatedDate.getFullYear(), estimatedDate.getMonth(), 1)))}`;
+    }
+    return `<li class="mf-forecast-item"><strong>${amountText(target)}</strong><span>${estimate}</span></li>`;
+  }).join("");
+
+  content.innerHTML = `${overview}
+    <div class="mf-insights-columns">
+      <section class="mf-insight-card" aria-labelledby="mf-journey-heading">
+        <span class="mf-insight-kicker">INVESTMENT JOURNEY</span>
+        <h3 id="mf-journey-heading">Your recorded milestones</h3>
+        ${journeyMarkup}
+      </section>
+      <section class="mf-insight-card mf-forecast-card" aria-labelledby="mf-forecast-heading">
+        <span class="mf-insight-kicker">ILLUSTRATIVE OUTLOOK</span>
+        <h3 id="mf-forecast-heading">Possible portfolio-value milestones</h3>
+        <p class="mf-insight-story">At an assumed 8% annual return and ${amountText(averageMonthlyContribution)} average monthly contribution, your MF portfolio could reach:</p>
+        <ol class="mf-forecast-list">${forecastItems}</ol>
+      </section>
+    </div>
+    <p class="mf-insight-disclaimer">Private calculation in your browser. The journey and contribution milestones use dated SIP/ISIP rows in your CAS history; missing transactions can make totals and monthly averages incomplete. Forecasts are estimates, not financial advice or guaranteed returns, and assume 8% annual growth with the average monthly SIP/ISIP amount recorded over the last 12 months continuing. They do not account for fees, taxes, withdrawals, or other investments.</p>`;
+}
+
 function render() {
   updateSummary();
   updateCategoryFilterOptions();
   renderTable();
+  renderMutualFundInsights();
 }
 
 function updateCategoryOptions(selectedCategory = "") {

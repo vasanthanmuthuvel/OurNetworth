@@ -860,6 +860,10 @@ td { height: 52px; color: #69778a; border-bottom-color: #edf0f4; font-size: 10px
   .mf-insight-card { padding: 14px 12px; }
   .mf-forecast-item { align-items: flex-start; flex-direction: column; gap: 4px; }
   .mf-forecast-item span { text-align: left; }
+  .mf-history-section { padding: 13px 11px; }
+  .mf-history-heading { flex-direction: column; }
+  .mf-history-stats, .mf-history-chart { grid-template-columns: 1fr; }
+  .mf-history-month-heading, .mf-history-month-detail { flex-direction: column; gap: 3px; }
 }
 
 :root {
@@ -934,6 +938,18 @@ h1 span, .page-subtitle { color: #9ba6b2; }
 .legend-bar-track { grid-column: 1 / -1; width: 100%; height: 4px; overflow: hidden; background: #343a43; border-radius: 999px; }
 .legend-bar-fill { display: block; height: 100%; border-radius: inherit; }
 .legend-value { color: #e2e8ee; }
+.holdings-chart-panel { padding: 21px 24px; margin-bottom: 16px; }
+.holdings-chart-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 28px; padding: 0; margin: 22px 0 2px; list-style: none; }
+.holdings-chart-row { min-width: 0; }
+.holdings-chart-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.holdings-chart-name { display: flex; min-width: 0; align-items: center; gap: 8px; overflow: hidden; color: #dce3e9; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.holdings-chart-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; }
+.holdings-chart-value { flex: 0 0 auto; color: #e8edf3; font-size: 10px; font-variant-numeric: tabular-nums; }
+.holdings-chart-track { height: 7px; overflow: hidden; margin-top: 9px; background: #343a43; border-radius: 999px; }
+.holdings-chart-track > span { display: block; height: 100%; border-radius: inherit; }
+.holdings-chart-meta { margin-top: 6px; color: #9aa6b2; font-size: 9px; }
+.holdings-chart-meta span { padding: 0 3px; color: #68737f; }
+.holdings-chart-empty { grid-column: 1 / -1; padding: 15px; color: #a0abb7; background: #20242a; border-radius: 8px; font-size: 10px; }
 
 .legend-empty { color: #98a4b0; }
 .legend-bar-track { background: #343a43; }
@@ -1028,6 +1044,26 @@ tbody tr:hover { background: #20242a; }
 .mf-insights-header p, .mf-insight-stat span, .mf-insight-story, .mf-insight-empty, .mf-insight-note { color: #a5b0bb; }
 .mf-insights-badge { color: #80e2bb; background: #1d382e; border-color: #315746; }
 .mf-insight-stat, .mf-insight-card { background: #20242a; border-color: #343b45; }
+.mf-history-section { padding: 17px; margin-bottom: 13px; background: #20242a; border: 1px solid #343b45; border-radius: 10px; }
+.mf-history-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
+.mf-history-heading h3 { margin: 5px 0 0; color: #e7edf3; font-family: var(--font-display); font-size: 13px; }
+.mf-history-range { color: #9aa6b2; font-size: 9px; }
+.mf-history-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-bottom: 16px; }
+.mf-history-stats article { display: grid; gap: 5px; padding: 11px 12px; background: #191d21; border: 1px solid #303740; border-radius: 8px; }
+.mf-history-stats span { color: #9aa6b2; font-size: 9px; }
+.mf-history-stats strong { color: #dce5eb; font-size: 10px; }
+.mf-history-chart { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 22px; padding: 0; margin: 0; list-style: none; }
+.mf-history-month { min-width: 0; }
+.mf-history-month-heading, .mf-history-month-detail { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.mf-history-month-heading strong { color: #e0e7ed; font-size: 10px; }
+.mf-history-month-heading span, .mf-history-month-detail { color: #a0abb7; font-size: 9px; }
+.mf-history-track { height: 7px; overflow: hidden; margin: 8px 0 6px; background: #343a43; border-radius: 999px; }
+.mf-history-track span { display: block; height: 100%; background: linear-gradient(90deg, #218a68, #49d29e); border-radius: inherit; }
+.mf-history-month-detail { align-items: flex-start; flex-wrap: wrap; line-height: 1.5; }
+.mf-history-month-detail .positive { color: #74dfb4; }
+.mf-history-month-detail .negative { color: #f09b91; }
+.mf-history-empty { padding: 12px; margin: 0; color: #a5b0bb; background: #191d21; border-radius: 8px; font-size: 10px; line-height: 1.6; }
+.mf-history-disclaimer { margin: 14px 0 0; color: #929eaa; font-size: 9px; line-height: 1.55; }
 .mf-insight-empty { background: #262b31; }
 .mf-insight-story strong { color: #e2e9ef; }
 .mf-insight-subtitle, .mf-insight-kicker { color: #a4b1bd; }
@@ -1058,4 +1094,87 @@ tbody tr:hover { background: #20242a; }
   .goal-planner-form .button { justify-self: start; }
   .goal-planner-header { flex-direction: column; }
   .goal-current-value { text-align: left; }
+  .mf-history-stats, .mf-history-chart { grid-template-columns: minmax(0, 1fr); }
+  .holdings-chart-panel { padding: 18px 16px; }
+  .holdings-chart-list { grid-template-columns: minmax(0, 1fr); gap: 17px; }
+}
+
+.page-content { padding-top: 20px; padding-bottom: 12px; }
+.welcome-row { margin-bottom: 14px; }
+.summary-grid, .insight-grid { gap: 10px; margin-bottom: 10px; }
+.net-worth-card, .summary-card { min-height: 148px; }
+.allocation-panel, .holdings-chart-panel { min-height: 210px; padding: 17px; }
+.holdings-chart-panel { margin-bottom: 0; }
+.insight-grid .holdings-chart-list { grid-template-columns: minmax(0, 1fr); gap: 9px; margin: 14px 0 0; }
+.insight-grid .holdings-chart-row { display: grid; grid-template-columns: minmax(0, 1fr) 44%; align-items: center; column-gap: 12px; }
+.insight-grid .holdings-chart-track { grid-column: 2; grid-row: 1; margin: 0; }
+.insight-grid .holdings-chart-meta { grid-column: 1; margin-top: 3px; }
+.mf-insights-panel { margin-bottom: 10px; padding: 18px; }
+.mf-insights-overview { gap: 8px; margin-bottom: 10px; }
+.mf-insight-stat { min-height: 68px; padding: 10px 12px; }
+.mf-insights-columns { gap: 10px; }
+.mf-insight-card { padding: 15px; }
+.mf-history-section { padding: 14px; margin-bottom: 10px; }
+.mf-history-heading { margin-bottom: 9px; }
+.mf-line-chart-wrap { padding: 3px 4px 0; margin-bottom: 8px; border-radius: 8px; background: #191d21; }
+.mf-line-chart { display: block; width: 100%; height: auto; overflow: visible; }
+.mf-line-grid { stroke: #303740; stroke-width: 1; }
+.mf-line-axis-label { fill: #9aa6b2; font-family: var(--font-body); font-size: 10px; }
+.mf-line-empty-label { fill: #9aa6b2; font-family: var(--font-body); font-size: 13px; }
+.mf-line-value-label { fill: #e8f4ef; font-family: var(--font-body); font-size: 10px; font-weight: 700; paint-order: stroke; stroke: #191d21; stroke-linejoin: round; stroke-width: 3px; }
+.mf-line-area { fill: url(#mf-line-area); }
+.mf-line-path { fill: none; stroke: #49d29e; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2.5; }
+.mf-line-point { fill: #49d29e; stroke: #d7ffee; stroke-width: 2; }
+.mf-line-caption { display: block; padding: 0 8px 8px; color: #929eaa; font-size: 9px; }
+.mf-history-stats { gap: 7px; margin-bottom: 9px; }
+.mf-history-stats article { padding: 9px 10px; }
+.mf-history-details { padding-top: 9px; border-top: 1px solid #303740; }
+.mf-history-details summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #dce5eb; cursor: pointer; font-size: 10px; font-weight: 600; list-style: none; }
+.mf-history-details summary::-webkit-details-marker { display: none; }
+.mf-history-details summary::after { content: "+"; color: #74dfb4; font-size: 15px; }
+.mf-history-details[open] summary::after { content: "−"; }
+.mf-history-details summary span { margin-left: auto; color: #9aa6b2; font-size: 9px; font-weight: 400; }
+.mf-history-details .mf-history-chart { padding-top: 13px; }
+.mf-annual-details { margin-bottom: 9px; }
+.mf-annual-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 12px 0 2px; margin: 0; list-style: none; }
+.mf-annual-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 10px; color: #a0abb7; background: #191d21; border-radius: 6px; font-size: 9px; }
+.mf-annual-list strong { color: #dce5eb; }
+.mf-annual-list span { color: #74dfb4; font-variant-numeric: tabular-nums; }
+.mf-history-disclaimer { margin-top: 9px; }
+.goal-planner-panel { padding: 17px 19px; margin-bottom: 10px; }
+.goal-planner-header { margin-bottom: 12px; }
+.goal-planner-result { margin: 9px 0 4px; }
+
+@media (max-width: 780px) {
+  .page-content { padding: 17px 20px 10px; }
+  .insight-grid { gap: 10px; }
+  .allocation-panel, .holdings-chart-panel { min-height: 0; }
+  .holdings-actions { width: 100%; flex-wrap: wrap; }
+  .search-box { width: auto; flex: 1 1 180px; }
+  .filter-box { flex: 0 0 136px; }
+}
+
+@media (max-width: 540px) {
+  .page-content { padding: 15px 11px 8px; }
+  .welcome-row { margin-bottom: 11px; }
+  .net-worth-card { min-height: 127px; }
+  .summary-card { min-height: 112px; }
+  .allocation-panel, .holdings-chart-panel { padding: 14px 12px; }
+  .insight-grid .holdings-chart-list { gap: 10px; }
+  .insight-grid .holdings-chart-row { grid-template-columns: minmax(0, 1fr) 34%; column-gap: 8px; }
+  .mf-insights-panel { padding: 14px 11px; }
+  .mf-insights-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .mf-insight-stat:nth-child(3) { grid-column: 1 / -1; }
+  .mf-insight-stat { min-height: 60px; padding: 9px; }
+  .mf-history-section { padding: 11px 9px; }
+  .mf-history-heading { gap: 5px; }
+  .mf-history-heading h3 { font-size: 12px; }
+  .mf-history-range { font-size: 8px; }
+  .mf-line-axis-label { font-size: 20px; }
+  .mf-line-empty-label { font-size: 18px; }
+  .mf-line-year-label-compact, .mf-line-value-label-compact { display: none; }
+  .mf-line-value-label { font-size: 18px; stroke-width: 4px; }
+  .mf-history-details summary { flex-wrap: wrap; }
+  .mf-annual-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .goal-planner-panel { padding: 14px 12px; }
 }

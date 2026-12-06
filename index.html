@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=dark-dashboard-2">
+    <link rel="stylesheet" href="styles.css?v=mf-history-12">
   </head>
   <body>
     <main class="auth-gate" id="auth-gate">
@@ -173,15 +173,15 @@
               </div>
             </article>
 
-            <article class="panel quick-add-panel">
-              <div class="quick-add-copy">
-                <span class="quick-add-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></svg>
-                </span>
-                <div><h2>Keep it up to date</h2><p>Add an asset or liability to see your full financial picture.</p></div>
+            <article class="panel holdings-chart-panel" aria-labelledby="holdings-chart-title">
+              <div class="panel-header">
+                <div>
+                  <h2 id="holdings-chart-title">Largest asset holdings</h2>
+                  <p id="holdings-chart-description">Your biggest individual assets by current value.</p>
+                </div>
+                <span class="mf-insights-badge" id="holdings-chart-count">0 ASSETS</span>
               </div>
-              <button class="button button-secondary" id="quick-add-button" type="button"><span aria-hidden="true">+</span> Add an entry</button>
-              <div class="quick-add-footer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19 6v5.3c0 4.2-2.8 7.5-7 9.2-4.2-1.7-7-5-7-9.2V6l7-2.5Z"/><path d="m9 12 2 2 4-4"/></svg> Household-only sync. MTF loans need separate entry.</div>
+              <ol class="holdings-chart-list" id="holdings-chart-list" aria-describedby="holdings-chart-description"></ol>
             </article>
           </section>
 
@@ -357,6 +357,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="config.js"></script>
-    <script src="app.js?v=dark-dashboard-2"></script>
+    <script src="app.js?v=mf-history-12"></script>
   </body>
 </html>

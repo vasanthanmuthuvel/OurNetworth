@@ -76,6 +76,14 @@ let supabaseClient = null;
 let entries = [];
 let currentUser = null;
 let householdId = null;
+let mfPortfolioSnapshots = [];
+let mfSnapshotStatus = "loading";
+let mfSnapshotErrorMessage = "";
+let mfSnapshotHouseholdId = null;
+let mfSnapshotPayload = null;
+let mfSnapshotSyncInProgress = false;
+let mfSnapshotSyncRequestId = 0;
+let mfSnapshotErrorNotified = false;
 let activeView = "all";
 let sortColumn = "value";
 let sortDirection = "desc";
@@ -226,6 +234,41 @@ function renderAllocation(totalAssets) {
       <span class="legend-value">${Math.round(share)}%</span>
       <span class="legend-bar-track" aria-hidden="true"><span class="legend-bar-fill" style="width:${share}%;background:${color}"></span></span>
     </div>`;
+  }).join("");
+}
+
+function renderTopHoldings() {
+  const list = document.querySelector("#holdings-chart-list");
+  const description = document.querySelector("#holdings-chart-description");
+  const count = document.querySelector("#holdings-chart-count");
+  const assets = entries
+    .filter((entry) => entry.type === "asset" && Number.isFinite(entry.value) && entry.value > 0)
+    .sort((a, b) => b.value - a.value);
+
+  if (!assets.length) {
+    count.textContent = "0 ASSETS";
+    description.textContent = "Add assets to compare their current values.";
+    list.innerHTML = '<li class="holdings-chart-empty">No asset values to chart yet.</li>';
+    return;
+  }
+
+  const totalAssets = assets.reduce((total, entry) => total + entry.value, 0);
+  const topValue = assets[0].value;
+  const topAssets = assets.slice(0, 5);
+  count.textContent = `TOP ${topAssets.length} OF ${assets.length} ASSETS`;
+  description.textContent = "Ranked by current value; this is a snapshot, not historical performance.";
+  list.innerHTML = topAssets.map((entry) => {
+    const categoryColor = categoryConfig[entry.category]?.color || categoryConfig.Other.color;
+    const share = totalAssets ? (entry.value / totalAssets) * 100 : 0;
+    const barWidth = (entry.value / topValue) * 100;
+    return `<li class="holdings-chart-row">
+      <div class="holdings-chart-heading">
+        <span class="holdings-chart-name"><span class="holdings-chart-dot" style="background:${categoryColor}"></span>${escapeHtml(entry.name)}</span>
+        <strong class="holdings-chart-value">${hiddenBalances ? "••••••••" : formatMoney(entry.value)}</strong>
+      </div>
+      <div class="holdings-chart-track" aria-hidden="true"><span style="width:${barWidth}%;background:${categoryColor}"></span></div>
+      <div class="holdings-chart-meta">${escapeHtml(entry.category)} <span aria-hidden="true">·</span> ${share.toFixed(1)}% of assets</div>
+    </li>`;
   }).join("");
 }
 
@@ -408,6 +451,40 @@ function formatMFInsightDate(date) {
   }).format(date);
 }
 
+function getIndiaDateKey(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone: "Asia/Kolkata",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function parseMFHistoryDate(dateKey) {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+function formatMFHistoryMonth(monthKey) {
+  const [year, month] = monthKey.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-IN", {
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, 1)));
+}
+
+function formatMFHistoryInterval(startDateKey, endDateKey) {
+  const start = parseMFHistoryDate(startDateKey);
+  const end = parseMFHistoryDate(endDateKey);
+  const days = Math.max(0, Math.round((end.getTime() - start.getTime()) / 86_400_000));
+  if (days === 0) return "on the same day";
+  if (days < 30) return `${days} ${days === 1 ? "day" : "days"}`;
+  return formatElapsedMFTime(start, end);
+}
+
 function formatMFValueMilestone(value) {
   const millions = value / 1_000_000;
   return `${formatMoney(value)} (₹${millions}M)`;
@@ -425,15 +502,28 @@ function formatElapsedMFTime(start, end) {
 
 function getRecordedMFTransactions(fundEntries) {
   const transactions = [];
+  let inconsistentTransactionCount = 0;
   fundEntries.forEach((entry) => {
     (Array.isArray(entry.casTransactions) ? entry.casTransactions : []).forEach((transaction) => {
       const date = parseMFTransactionDate(transaction.date);
       if (!date || !Number.isFinite(transaction.amount) || transaction.amount <= 0 ||
         date.getTime() > Date.now() || !["SIP", "ISIP"].includes(transaction.type)) return;
+      if (Number.isFinite(transaction.units) && transaction.units > 0 &&
+        Number.isFinite(transaction.nav) && transaction.nav > 0) {
+        const impliedAmount = transaction.units * transaction.nav;
+        const tolerance = Math.max(2, Math.max(transaction.amount, impliedAmount) * 0.02);
+        if (!Number.isFinite(impliedAmount) || Math.abs(transaction.amount - impliedAmount) > tolerance) {
+          inconsistentTransactionCount += 1;
+          return;
+        }
+      }
       transactions.push({ date, amount: transaction.amount, type: transaction.type, fundName: entry.name });
     });
   });
-  return transactions.sort((a, b) => a.date - b.date);
+  return {
+    transactions: transactions.sort((a, b) => a.date - b.date),
+    inconsistentTransactionCount,
+  };
 }
 
 function estimateMFMonthsToTarget(currentValue, monthlyContribution, target, annualReturn) {
@@ -449,6 +539,207 @@ function estimateMFMonthsToTarget(currentValue, monthlyContribution, target, ann
   return null;
 }
 
+function getObservedMFMilestones(snapshots, highestValue) {
+  const milestones = new Map();
+  if (!snapshots.length) return milestones;
+
+  const count = Math.floor(highestValue / 1_000_000);
+  for (let index = 1; index <= count; index += 1) {
+    const target = index * 1_000_000;
+    if (snapshots[0].peakValue >= target) {
+      milestones.set(target, { status: "before-tracking" });
+      continue;
+    }
+
+    const crossingIndex = snapshots.findIndex((snapshot, snapshotIndex) =>
+      snapshotIndex > 0 &&
+      snapshot.peakValue >= target &&
+      snapshots[snapshotIndex - 1].peakValue < target);
+    if (crossingIndex >= 0) {
+      milestones.set(target, { status: "observed", date: snapshots[crossingIndex].date });
+    }
+  }
+  return milestones;
+}
+
+function formatMFValueChange(value) {
+  if (hiddenBalances) return "••••••••";
+  if (value === 0) return formatMoney(0);
+  return `${value > 0 ? "+" : "−"}${formatMoney(Math.abs(value))}`;
+}
+
+function renderMFTransactionChart(transactions) {
+  const startYear = 2013;
+  const currentDateKey = getIndiaDateKey();
+  const currentYear = Number(currentDateKey.slice(0, 4));
+  const latestTransactionYear = transactions.length
+    ? transactions[transactions.length - 1].date.getUTCFullYear()
+    : startYear;
+  const endYear = Math.max(currentYear, latestTransactionYear);
+  const years = Array.from({ length: endYear - startYear + 1 }, (_, index) => startYear + index);
+  const annualTotals = new Map(years.map((year) => [year, 0]));
+  transactions.forEach((transaction) => {
+    const year = transaction.date.getUTCFullYear();
+    if (annualTotals.has(year)) annualTotals.set(year, annualTotals.get(year) + transaction.amount);
+  });
+  const values = years.map((year) => annualTotals.get(year));
+  const hasTransactions = values.some((value) => value > 0);
+  const scaleMax = Math.max(...values) * 1.12 || 1;
+  const plot = { left: 76, right: 746, top: 18, bottom: 151 };
+  const plotWidth = plot.right - plot.left;
+  const plotHeight = plot.bottom - plot.top;
+  const yearRange = endYear - startYear;
+  const points = years.map((year) => {
+    const x = yearRange ? plot.left + ((year - startYear) / yearRange) * plotWidth : plot.left + plotWidth / 2;
+    const y = plot.bottom - (annualTotals.get(year) / scaleMax) * plotHeight;
+    return { year, x, y };
+  });
+  const linePath = points.map((point, index) => `${index ? "L" : "M"}${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ");
+  const areaPath = `${linePath} L${points[points.length - 1].x.toFixed(1)},${plot.bottom} L${points[0].x.toFixed(1)},${plot.bottom} Z`;
+  const tickValues = [scaleMax, scaleMax / 2, 0];
+  const compactMoney = (value) => hiddenBalances
+    ? "•••"
+    : new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+  const yAxis = tickValues.map((value, index) => {
+    const y = plot.top + (plotHeight / 2) * index;
+    return `<line class="mf-line-grid" x1="${plot.left}" y1="${y}" x2="${plot.right}" y2="${y}"></line>
+      <text class="mf-line-axis-label" x="${plot.left - 10}" y="${y + 3}" text-anchor="end">${compactMoney(value)}</text>`;
+  }).join("");
+  const labelYears = years;
+  const xLabels = labelYears.map((year, index) => {
+    const x = yearRange ? plot.left + ((year - startYear) / yearRange) * plotWidth : plot.left + plotWidth / 2;
+    const anchor = index === 0 ? "start" : index === labelYears.length - 1 ? "end" : "middle";
+    const compactClass = index % 2 && year !== endYear ? " mf-line-year-label-compact" : "";
+    return `<text class="mf-line-axis-label mf-line-year-label${compactClass}" x="${x}" y="178" text-anchor="${anchor}">${year}</text>`;
+  }).join("");
+  const pointLabels = points.map((point, index) => {
+    const value = annualTotals.get(point.year);
+    const label = hiddenBalances
+      ? "••••"
+      : `₹${new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 }).format(value)}`;
+    const anchor = index === 0 ? "start" : index === points.length - 1 ? "end" : "middle";
+    const x = index === 0 ? point.x + 2 : index === points.length - 1 ? point.x - 2 : point.x;
+    const y = Math.max(plot.top + 10, point.y - 8);
+    const compactClass = index % 3 && index !== points.length - 1 ? " mf-line-value-label-compact" : "";
+    return `<text class="mf-line-value-label${compactClass}" x="${x}" y="${y}" text-anchor="${anchor}">${label}<title>${point.year}: ${hiddenBalances ? "hidden" : formatMoney(value)}</title></text>`;
+  }).join("");
+  const annualRows = years.map((year) =>
+    `<li><strong>${year}</strong><span>${hiddenBalances ? "••••••••" : formatMoney(annualTotals.get(year))}</span></li>`,
+  ).join("");
+
+  return `<div class="mf-line-chart-wrap">
+    <svg class="mf-line-chart" viewBox="0 0 760 194" role="img" aria-label="Annual recorded MF SIP and ISIP transaction totals from ${startYear} to ${formatMFHistoryMonth(currentDateKey.slice(0, 7))}">
+      <defs><linearGradient id="mf-line-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#43d2a0" stop-opacity=".26"></stop><stop offset="1" stop-color="#43d2a0" stop-opacity="0"></stop></linearGradient></defs>
+      ${yAxis}
+      <path class="mf-line-area" d="${areaPath}"></path>
+      <path class="mf-line-path" d="${linePath}"></path>
+      ${points.map((point) => `<circle class="mf-line-point" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="3"></circle>`).join("")}
+      ${hasTransactions ? pointLabels : ""}
+      ${hasTransactions ? "" : '<text class="mf-line-empty-label" x="411" y="88" text-anchor="middle">No recorded SIP/ISIP transactions</text>'}
+      ${xLabels}
+    </svg>
+    <span class="mf-line-caption">Annual recorded SIP/ISIP transaction totals (₹) · ${formatMFHistoryMonth(currentDateKey.slice(0, 7))} year-to-date</span>
+  </div>
+  <details class="mf-history-details mf-annual-details">
+    <summary>Yearly transaction totals <span>${startYear}–${endYear}</span></summary>
+    <ol class="mf-annual-list">${annualRows}</ol>
+  </details>`;
+}
+
+function renderMFHistoryMarkup(transactions, inconsistentTransactionCount) {
+  const transactionChart = renderMFTransactionChart(transactions);
+  const historyHeading = `<div class="mf-history-heading">
+    <div><span class="mf-insight-kicker">MF TRANSACTIONS</span><h3 id="mf-history-title">Annual SIP/ISIP investment trend</h3></div>
+    <span class="mf-history-range">2013 – ${formatMFHistoryMonth(getIndiaDateKey().slice(0, 7))}</span>
+  </div>`;
+  const contributionNote = `<p class="mf-history-disclaimer">Each point is the year's total of recorded SIP/ISIP transaction amounts, not portfolio market value, profit, or return. CAS transaction history may be incomplete; years without recorded transactions appear as zero.</p>`;
+  const transactionWarning = inconsistentTransactionCount
+    ? `<p class="mf-history-empty">${inconsistentTransactionCount} SIP/ISIP transaction${inconsistentTransactionCount === 1 ? " was" : "s were"} excluded because the amount differs from units × NAV by more than 2%. Review the fund transaction details against the CAS statement.</p>`
+    : "";
+  if (mfSnapshotStatus === "error") {
+    return `<section class="mf-history-section" aria-labelledby="mf-history-title">
+      ${historyHeading}
+      ${transactionChart}
+      ${contributionNote}
+      ${transactionWarning}
+      <p class="mf-history-empty">${escapeHtml(mfSnapshotErrorMessage)}</p>
+    </section>`;
+  }
+  if (!mfPortfolioSnapshots.length) {
+    return `<section class="mf-history-section" aria-labelledby="mf-history-title">
+      ${historyHeading}
+      ${transactionChart}
+      ${contributionNote}
+      ${transactionWarning}
+      <p class="mf-history-empty">Daily valuation snapshots are not available yet. Monthly portfolio value peaks and observed milestone dates will appear as snapshots are recorded.</p>
+    </section>`;
+  }
+
+  const groupedMonths = new Map();
+  mfPortfolioSnapshots.forEach((snapshot) => {
+    const monthKey = snapshot.date.slice(0, 7);
+    const month = groupedMonths.get(monthKey) || {
+      key: monthKey,
+      lastDate: snapshot.date,
+      lastValue: snapshot.value,
+      peakValue: snapshot.peakValue,
+      peakDate: snapshot.date,
+    };
+    month.lastDate = snapshot.date;
+    month.lastValue = snapshot.value;
+    if (snapshot.peakValue > month.peakValue) {
+      month.peakValue = snapshot.peakValue;
+      month.peakDate = snapshot.date;
+    }
+    groupedMonths.set(monthKey, month);
+  });
+
+  const months = [...groupedMonths.values()];
+  const visibleMonths = months.slice(-12);
+  const maxPeak = Math.max(...visibleMonths.map((month) => month.peakValue), 0);
+  const changes = months.slice(1).map((month, index) => ({
+    month,
+    previous: months[index],
+    value: month.lastValue - months[index].lastValue,
+  }));
+  const increases = changes.filter((change) => change.value > 0);
+  const decreases = changes.filter((change) => change.value < 0);
+  const bestChange = increases.reduce((best, change) => !best || change.value > best.value ? change : best, null);
+  const worstChange = decreases.reduce((worst, change) => !worst || change.value < worst.value ? change : worst, null);
+  const amountText = (value) => hiddenBalances ? "••••••••" : formatMoney(value);
+
+  const changeSummary = changes.length
+    ? `<div class="mf-history-stats">
+      <article><span>Largest increase between monthly observations</span><strong>${bestChange ? `${formatMFHistoryMonth(bestChange.month.key)} · ${formatMFValueChange(bestChange.value)} from ${formatMFInsightDate(parseMFHistoryDate(bestChange.previous.lastDate))}` : "No increase observed yet"}</strong></article>
+      <article><span>Largest decrease between monthly observations</span><strong>${worstChange ? `${formatMFHistoryMonth(worstChange.month.key)} · ${formatMFValueChange(worstChange.value)} from ${formatMFInsightDate(parseMFHistoryDate(worstChange.previous.lastDate))}` : "No decrease observed yet"}</strong></article>
+      </div>`
+    : `<p class="mf-history-empty">One month is recorded so far. Monthly changes will appear after the next month has observations.</p>`;
+  const monthRows = visibleMonths.map((month) => {
+    const previousIndex = months.indexOf(month) - 1;
+    const previous = previousIndex >= 0 ? months[previousIndex] : null;
+    const change = previous ? month.lastValue - previous.lastValue : null;
+    const changeClass = change != null && change < 0 ? "negative" : "positive";
+    const width = maxPeak ? (month.peakValue / maxPeak) * 100 : 0;
+    return `<li class="mf-history-month">
+      <div class="mf-history-month-heading"><strong>${formatMFHistoryMonth(month.key)}</strong><span>Highest observed ${amountText(month.peakValue)}</span></div>
+      <div class="mf-history-track" aria-hidden="true"><span style="width:${width}%"></span></div>
+      <div class="mf-history-month-detail"><span>Observed on ${formatMFInsightDate(parseMFHistoryDate(month.peakDate))}</span><span class="${changeClass}">${change == null ? "No previous month comparison" : `Value change from ${formatMFInsightDate(parseMFHistoryDate(previous.lastDate))}: ${formatMFValueChange(change)}`}</span></div>
+    </li>`;
+  }).join("");
+  return `<section class="mf-history-section" aria-labelledby="mf-history-title">
+    ${historyHeading}
+    ${transactionChart}
+    ${contributionNote}
+    ${transactionWarning}
+    ${changeSummary}
+    <details class="mf-history-details">
+      <summary>Monthly peaks and value changes <span>Last ${visibleMonths.length} months</span></summary>
+      <ol class="mf-history-chart">${monthRows}</ol>
+    </details>
+    <p class="mf-history-disclaimer">Snapshots use your saved portfolio values; the app does not fetch historical MF NAVs. Monthly highs are the highest daily values observed while the app is used, not guaranteed intraday peaks. Month-to-month changes include contributions, withdrawals, and valuation updates; they are not investment profit/loss.</p>
+  </section>`;
+}
+
 function renderMutualFundInsights() {
   const panel = document.querySelector("#mf-insights-panel");
   const content = document.querySelector("#mf-insights-content");
@@ -457,7 +748,7 @@ function renderMutualFundInsights() {
   if (!fundEntries.length) return;
 
   const portfolioValue = getCurrentMFValue();
-  const transactions = getRecordedMFTransactions(fundEntries);
+  const { transactions, inconsistentTransactionCount } = getRecordedMFTransactions(fundEntries);
   const firstTransaction = transactions[0];
   const recentCutoff = new Date();
   recentCutoff.setMonth(recentCutoff.getMonth() - 12);
@@ -465,10 +756,15 @@ function renderMutualFundInsights() {
     .filter((transaction) => transaction.date.getTime() >= recentCutoff.getTime() && transaction.date.getTime() <= Date.now())
     .reduce((total, transaction) => total + transaction.amount, 0);
   const averageMonthlyContribution = recentContributions / 12;
+  const highestObservedValue = mfPortfolioSnapshots.reduce(
+    (highest, snapshot) => Math.max(highest, snapshot.peakValue),
+    portfolioValue,
+  );
   const portfolioMilestones = Array.from(
-    { length: Math.floor(portfolioValue / 1_000_000) },
+    { length: Math.floor(highestObservedValue / 1_000_000) },
     (_, index) => (index + 1) * 1_000_000,
   );
+  const observedMilestones = getObservedMFMilestones(mfPortfolioSnapshots, highestObservedValue);
 
   const amountText = (value) => hiddenBalances ? "••••••••" : formatMoney(value);
   const overview = `
@@ -477,23 +773,44 @@ function renderMutualFundInsights() {
       <article class="mf-insight-stat"><span>Average recorded monthly investment · last 12 months</span><strong>${amountText(averageMonthlyContribution)}</strong></article>
       <article class="mf-insight-stat"><span>Earliest recorded SIP/ISIP</span><strong>${firstTransaction ? formatMFInsightDate(firstTransaction.date) : "Unavailable"}</strong></article>
     </div>`;
+  const historyMarkup = renderMFHistoryMarkup(transactions, inconsistentTransactionCount);
 
   const journeyDuration = firstTransaction ? formatElapsedMFTime(firstTransaction.date, new Date()) : null;
   const journeyStartMarkup = firstTransaction
     ? `<p class="mf-insight-story">Your earliest recorded SIP/ISIP was in <strong>${escapeHtml(firstTransaction.fundName)}</strong> on <strong>${formatMFInsightDate(firstTransaction.date)}</strong>. That is ${journeyDuration} of tracked investing.</p>`
     : `<p class="mf-insight-empty">No dated SIP/ISIP history is recorded, so the investment start date is unavailable. Import a searchable CAS statement to show it.</p>`;
-  const portfolioMilestoneItems = portfolioMilestones.map((milestone, index) => {
-    const trivia = index === 0
-      ? "Your current MF portfolio value is at least ₹10 lakh."
-      : "Your current MF portfolio value includes this level.";
+  const portfolioMilestoneItems = portfolioMilestones.map((milestone) => {
+    const observed = observedMilestones.get(milestone);
+    let detail = "Crossing date unavailable until history tracking is ready.";
+    if (mfSnapshotStatus === "error") {
+      detail = "Milestone timing is unavailable because portfolio history could not be loaded.";
+    } else if (observed?.status === "before-tracking") {
+      detail = "This level was already reached when tracking began; its crossing date is unknown.";
+    } else if (observed?.status === "observed") {
+      const previousMilestone = milestone - 1_000_000;
+      const previous = observedMilestones.get(previousMilestone);
+      let interval;
+      if (previousMilestone === 0) {
+        interval = `${formatMFHistoryInterval(mfPortfolioSnapshots[0].date, observed.date)} from tracking start`;
+      } else if (previous?.status === "observed") {
+        interval = `${formatMFHistoryInterval(previous.date, observed.date)} after the previous milestone`;
+      } else if (previous?.status === "before-tracking") {
+        interval = `${formatMFHistoryInterval(mfPortfolioSnapshots[0].date, observed.date)} from tracking start (already above the previous milestone at ${amountText(mfPortfolioSnapshots[0].peakValue)})`;
+      } else {
+        interval = "the interval from the previous milestone is unknown because tracking began above it";
+      }
+      detail = `First observed on ${formatMFInsightDate(parseMFHistoryDate(observed.date))}; ${interval}.`;
+    }
     return `<li class="mf-milestone-item">
       <span class="mf-milestone-mark" aria-hidden="true">✓</span>
-      <div><strong>${hiddenBalances ? "••••••••" : formatMFValueMilestone(milestone)}</strong><span>Included in current MF value</span><p>${trivia}</p></div>
+      <div><strong>${hiddenBalances ? "••••••••" : formatMFValueMilestone(milestone)}</strong><span>Observed MF value milestone</span><p>${detail}</p></div>
     </li>`;
   }).join("");
   const portfolioMilestoneMarkup = portfolioMilestoneItems
     ? `<ol class="mf-milestone-list">${portfolioMilestoneItems}</ol>`
-    : `<p class="mf-insight-empty">Your current MF portfolio value has not reached ₹10 lakh yet.</p>`;
+    : mfSnapshotStatus === "error"
+      ? `<p class="mf-insight-empty">Milestone history is unavailable until portfolio tracking is set up.</p>`
+      : `<p class="mf-insight-empty">The MF portfolio has not reached ₹10 lakh in tracked snapshots yet.</p>`;
 
   const firstForecastTarget = (Math.floor(portfolioValue / 1_000_000) + 1) * 1_000_000;
   const forecastItems = [0, 1, 2].map((offset) => {
@@ -512,11 +829,12 @@ function renderMutualFundInsights() {
   }).join("");
 
   content.innerHTML = `${overview}
+    ${historyMarkup}
     <div class="mf-insights-columns">
       <section class="mf-insight-card" aria-labelledby="mf-journey-heading">
         <span class="mf-insight-kicker">INVESTMENT JOURNEY</span>
-        <h3 id="mf-journey-heading">Current MF value milestones</h3>
-        <p class="mf-insight-note">These are thresholds met by today's portfolio value, capped at ${amountText(portfolioValue)}. Historical portfolio values are not stored, so exact dates when these levels were first crossed are unavailable.</p>
+        <h3 id="mf-journey-heading">MF ₹10 lakh milestones</h3>
+        <p class="mf-insight-note">Milestone dates are the first tracked daily observations at or above each level. Dates before tracking began cannot be reconstructed.</p>
         ${journeyStartMarkup}
         ${portfolioMilestoneMarkup}
       </section>
@@ -543,6 +861,7 @@ function renderGoalPlanner() {
 
 function render() {
   updateSummary();
+  renderTopHoldings();
   updateCategoryFilterOptions();
   renderTable();
   renderMutualFundInsights();
@@ -693,6 +1012,92 @@ function setSyncStatus(message, failed = false) {
   status.innerHTML = `<span class="status-dot${failed ? " status-error" : ""}"></span> ${escapeHtml(message)}`;
 }
 
+function resetMFPortfolioHistory() {
+  mfPortfolioSnapshots = [];
+  mfSnapshotStatus = "loading";
+  mfSnapshotErrorMessage = "";
+  mfSnapshotHouseholdId = null;
+  mfSnapshotPayload = null;
+  mfSnapshotErrorNotified = false;
+  mfSnapshotSyncRequestId += 1;
+  mfSnapshotSyncInProgress = false;
+}
+
+async function syncMFPortfolioHistory() {
+  if (!supabaseClient || !householdId || mfSnapshotSyncInProgress) return;
+
+  const requestedHouseholdId = householdId;
+  const generation = sessionGeneration;
+  const roundedValue = (value) => Math.round(value * 100) / 100;
+  const payload = {
+    p_household_id: requestedHouseholdId,
+    p_snapshot_date: getIndiaDateKey(),
+    p_mf_value: roundedValue(getCurrentMFValue()),
+  };
+  const samePayload = mfSnapshotPayload &&
+    mfSnapshotPayload.p_snapshot_date === payload.p_snapshot_date &&
+    mfSnapshotPayload.p_mf_value === payload.p_mf_value;
+  if (mfSnapshotStatus === "ready" && mfSnapshotHouseholdId === requestedHouseholdId && samePayload) return;
+
+  mfSnapshotSyncInProgress = true;
+  const requestId = ++mfSnapshotSyncRequestId;
+  try {
+    const { error: saveError } = await supabaseClient.rpc("record_household_portfolio_snapshot", payload);
+    if (saveError) throw saveError;
+    if (requestId !== mfSnapshotSyncRequestId || generation !== sessionGeneration || requestedHouseholdId !== householdId) return;
+    mfSnapshotPayload = payload;
+
+    const snapshotRows = [];
+    const pageSize = 1000;
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabaseClient
+        .from("household_portfolio_snapshots")
+        .select("snapshot_date, mf_value, mf_peak_value")
+        .eq("household_id", requestedHouseholdId)
+        .order("snapshot_date", { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      if (requestId !== mfSnapshotSyncRequestId || generation !== sessionGeneration || requestedHouseholdId !== householdId) return;
+      snapshotRows.push(...data);
+      if (data.length < pageSize) break;
+    }
+
+    mfPortfolioSnapshots = snapshotRows
+      .map((row) => ({
+        date: row.snapshot_date,
+        value: Number(row.mf_value),
+        peakValue: Number(row.mf_peak_value),
+      }))
+      .filter((snapshot) =>
+        /^\d{4}-\d{2}-\d{2}$/.test(snapshot.date) &&
+        Number.isFinite(snapshot.value) &&
+        Number.isFinite(snapshot.peakValue));
+    mfSnapshotStatus = "ready";
+    mfSnapshotErrorMessage = "";
+    mfSnapshotHouseholdId = requestedHouseholdId;
+    mfSnapshotErrorNotified = false;
+    renderMutualFundInsights();
+  } catch (error) {
+    if (requestId !== mfSnapshotSyncRequestId || generation !== sessionGeneration || requestedHouseholdId !== householdId) return;
+    console.error("Could not sync mutual fund valuation history.", error);
+    const schemaMissing = ["42P01", "42883", "PGRST202", "PGRST205"].includes(error?.code) ||
+      /could not find the (table|function)/i.test(error?.message || "");
+    mfPortfolioSnapshots = [];
+    mfSnapshotStatus = "error";
+    mfSnapshotHouseholdId = requestedHouseholdId;
+    mfSnapshotErrorMessage = schemaMissing
+      ? "Run the latest supabase/schema.sql in your Supabase project to enable MF history tracking, then reload."
+      : "Could not sync MF value history. Check your connection and household access, then reload.";
+    renderMutualFundInsights();
+    if (!mfSnapshotErrorNotified) {
+      showToast(mfSnapshotErrorMessage);
+      mfSnapshotErrorNotified = true;
+    }
+  } finally {
+    if (requestId === mfSnapshotSyncRequestId) mfSnapshotSyncInProgress = false;
+  }
+}
+
 async function loadEntriesFromCloud() {
   if (!supabaseClient || !householdId || refreshInProgress) return;
   refreshInProgress = true;
@@ -728,6 +1133,7 @@ async function loadEntriesFromCloud() {
   entries = data.map(entryFromRow);
   setSyncStatus("Synced to household");
   render();
+  syncMFPortfolioHistory();
   return true;
 }
 
@@ -740,6 +1146,7 @@ async function handleSession(session) {
     entries = [];
     refreshInProgress = false;
     membershipCheckUserId = null;
+    resetMFPortfolioHistory();
     window.clearInterval(refreshTimer);
     showAuthScreen("signin");
     return;
@@ -755,6 +1162,7 @@ async function handleSession(session) {
     refreshInProgress = false;
     currentUser = session.user;
     entries = [];
+    resetMFPortfolioHistory();
   }
   const generation = sessionGeneration;
   membershipCheckUserId = session.user.id;
@@ -1790,7 +2198,7 @@ document.querySelectorAll(".nav-item").forEach((button) => {
   });
 });
 
-["#add-asset-top", "#quick-add-button", "#holdings-add-button", "#empty-add-button"].forEach((selector) => {
+["#add-asset-top", "#holdings-add-button", "#empty-add-button"].forEach((selector) => {
   document.querySelector(selector).addEventListener("click", () => openDialog());
 });
 document.querySelector("#view-assets-button").addEventListener("click", () => {

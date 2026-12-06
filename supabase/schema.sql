@@ -61,6 +61,15 @@ create table if not exists public.portfolio_entries (
   )
 );
 
+create table if not exists public.household_portfolio_snapshots (
+  household_id uuid not null references public.households (id) on delete cascade,
+  snapshot_date date not null,
+  mf_value numeric(16, 2) not null check (mf_value >= 0),
+  mf_peak_value numeric(16, 2) not null check (mf_peak_value >= 0),
+  captured_at timestamptz not null default now(),
+  primary key (household_id, snapshot_date)
+);
+
 alter table public.portfolio_entries
   drop constraint if exists portfolio_entries_category_type_check;
 alter table public.portfolio_entries
@@ -213,6 +222,7 @@ for each row execute function public.set_portfolio_entry_updated_at();
 alter table public.households enable row level security;
 alter table public.household_members enable row level security;
 alter table public.portfolio_entries enable row level security;
+alter table public.household_portfolio_snapshots enable row level security;
 
 drop policy if exists "Household members can read their household" on public.households;
 create policy "Household members can read their household"
@@ -292,6 +302,86 @@ using (
   )
 );
 
+drop policy if exists "Household members can read portfolio snapshots" on public.household_portfolio_snapshots;
+create policy "Household members can read portfolio snapshots"
+on public.household_portfolio_snapshots for select to authenticated
+using (
+  exists (
+    select 1
+    from public.household_members as member
+    where member.household_id = household_portfolio_snapshots.household_id
+      and member.user_id = (select auth.uid())
+  )
+);
+
+drop policy if exists "Household members can add portfolio snapshots" on public.household_portfolio_snapshots;
+create policy "Household members can add portfolio snapshots"
+on public.household_portfolio_snapshots for insert to authenticated
+with check (
+  exists (
+    select 1
+    from public.household_members as member
+    where member.household_id = household_portfolio_snapshots.household_id
+      and member.user_id = (select auth.uid())
+  )
+);
+
+drop policy if exists "Household members can update portfolio snapshots" on public.household_portfolio_snapshots;
+create policy "Household members can update portfolio snapshots"
+on public.household_portfolio_snapshots for update to authenticated
+using (
+  exists (
+    select 1
+    from public.household_members as member
+    where member.household_id = household_portfolio_snapshots.household_id
+      and member.user_id = (select auth.uid())
+  )
+)
+with check (
+  exists (
+    select 1
+    from public.household_members as member
+    where member.household_id = household_portfolio_snapshots.household_id
+      and member.user_id = (select auth.uid())
+  )
+);
+
+create or replace function public.record_household_portfolio_snapshot(
+  p_household_id uuid,
+  p_snapshot_date date,
+  p_mf_value numeric
+)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if p_snapshot_date > (pg_catalog.now() at time zone 'Asia/Kolkata')::date then
+    raise exception 'Portfolio snapshot date cannot be in the future.';
+  end if;
+
+  insert into public.household_portfolio_snapshots as snapshot (
+    household_id,
+    snapshot_date,
+    mf_value,
+    mf_peak_value,
+    captured_at
+  )
+  values (
+    p_household_id,
+    p_snapshot_date,
+    p_mf_value,
+    p_mf_value,
+    pg_catalog.now()
+  )
+  on conflict (household_id, snapshot_date)
+  do update set
+    mf_peak_value = greatest(snapshot.mf_peak_value, excluded.mf_value),
+    mf_value = excluded.mf_value,
+    captured_at = pg_catalog.now();
+end;
+$$;
+
 create table if not exists public.private_kite_connections (
   user_id uuid primary key references auth.users (id) on delete cascade,
   household_id uuid not null references public.households (id) on delete cascade,
@@ -311,12 +401,15 @@ create table if not exists public.private_kite_oauth_states (
 alter table public.private_kite_connections enable row level security;
 alter table public.private_kite_oauth_states enable row level security;
 
-revoke all on public.households, public.household_members, public.portfolio_entries from anon, authenticated;
+revoke all on public.households, public.household_members, public.portfolio_entries, public.household_portfolio_snapshots from anon, authenticated;
 revoke all on public.private_kite_connections, public.private_kite_oauth_states from anon, authenticated;
 grant usage on schema public to authenticated;
 grant select on public.households, public.household_members to authenticated;
 grant select on public.household_members to service_role;
 grant select, insert, update, delete on public.portfolio_entries to authenticated;
+grant select, insert, update on public.household_portfolio_snapshots to authenticated;
+revoke all on function public.record_household_portfolio_snapshot(uuid, date, numeric) from public, anon, authenticated;
+grant execute on function public.record_household_portfolio_snapshot(uuid, date, numeric) to authenticated;
 grant all on public.private_kite_connections, public.private_kite_oauth_states to service_role;
 
 create or replace function public.replace_zerodha_entries(
